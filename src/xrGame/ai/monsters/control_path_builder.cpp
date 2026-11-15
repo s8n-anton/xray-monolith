@@ -300,6 +300,9 @@ bool CControlPathBuilder::can_use_distributed_computations(u32 option) const
 u32 CControlPathBuilder::find_nearest_vertex(const u32& level_vertex_id, const Fvector& target_position,
                                              const float& range)
 {
+	if (!ai().level_graph().valid_vertex_id(level_vertex_id))
+		return u32(-1);
+
 	xr_vector<u32> temp;
 
 	ai().graph_engine().search(
@@ -313,7 +316,12 @@ u32 CControlPathBuilder::find_nearest_vertex(const u32& level_vertex_id, const F
 		)
 	);
 
-	VERIFY(!temp.empty());
+	// A masked/unreachable search can legitimately return no result in release.
+	// Stay at the current valid vertex; the normal path failure logic can retry.
+	if (temp.empty() || !ai().level_graph().valid_vertex_id(temp.front()))
+	{
+		return level_vertex_id;
+	}
 	VERIFY(temp.size() == 1);
 	return (temp.front());
 }
