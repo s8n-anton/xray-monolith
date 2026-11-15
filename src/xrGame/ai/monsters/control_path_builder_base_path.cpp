@@ -226,5 +226,8 @@ void CControlPathBuilderBase::find_node()
 	m_target_found.set_node(
 		m_man->path_builder().find_nearest_vertex(m_object->ai_location().level_vertex_id(), m_target_found.position(),
 		                                          30.f));
-	m_target_found.set_position(ai().level_graph().vertex_position(m_target_found.node()));
+	if (ai().level_graph().valid_vertex_id(m_target_found.node()))
+		m_target_found.set_position(ai().level_graph().vertex_position(m_target_found.node()));
+	else
+		m_target_found.set_position(m_object->Position());
 }
