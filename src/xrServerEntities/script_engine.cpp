@@ -240,8 +240,12 @@ void CScriptEngine::lua_error_not_crash(lua_State* L)
     if (!lua_busy_hands_debug)
         return;
 
-    ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError, "[BusyHandsDebug] Runtime Error");
-    auto stack = get_lua_stack(ai().script_engine().lua());
+    // This fatal diagnostic must survive release builds without -dbg.
+    Msg("! [BusyHandsDebug] Runtime Error: LuaBind failure; stack follows");
+    auto stack = get_lua_stack(L);
+    for (auto const& s : stack)
+        Msg("! [BusyHandsDebug] %s", s.c_str());
+    xrLogger::FlushLog();
 
     xr_string lua_error_line = "";
     for (auto const& s : stack)
