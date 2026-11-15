@@ -133,6 +133,15 @@ void CPEDef::ExecuteAnimate(Particle* particles, u32 p_cnt, float dt)
 void CPEDef::ExecuteCollision(PAPI::Particle* particles, u32 p_cnt, float dt, CParticleEffect* owner,
                               CollisionCallback cb)
 {
+#ifndef _EDITOR
+	// A new level may be published before its collision geometry is loaded.
+	auto* level = g_pGameLevel;
+	if (!level || !level->bReady)
+		return;
+
+	auto& object_space = level->ObjectSpace;
+#endif
+
 	pVector pt, n;
 	// Must traverse list in reverse order so Remove will work
 	for (int i = p_cnt - 1; i >= 0; i--)
@@ -155,7 +164,7 @@ void CPEDef::ExecuteCollision(PAPI::Particle* particles, u32 p_cnt, float dt, CP
 #else
 				collide::rq_result RQ;
 				collide::rq_target RT = m_Flags.is(dfCollisionDyn) ? collide::rqtBoth : collide::rqtStatic;
-				if (g_pGameLevel->ObjectSpace.RayPick(m.posB, dir, dist, RT, RQ,NULL))
+				if (object_space.RayPick(m.posB, dir, dist, RT, RQ,NULL))
 				{
 					pt.mad(m.posB, dir, RQ.range);
 					if (RQ.O)
@@ -164,8 +173,8 @@ void CPEDef::ExecuteCollision(PAPI::Particle* particles, u32 p_cnt, float dt, CP
 					}
 					else
 					{
-						CDB::TRI* T = g_pGameLevel->ObjectSpace.GetStaticTris() + RQ.element;
-						Fvector* verts = g_pGameLevel->ObjectSpace.GetStaticVerts();
+						CDB::TRI* T = object_space.GetStaticTris() + RQ.element;
+						Fvector* verts = object_space.GetStaticVerts();
 						n.mknormal(verts[T->verts[0]], verts[T->verts[1]], verts[T->verts[2]]);
 					}
 #endif
