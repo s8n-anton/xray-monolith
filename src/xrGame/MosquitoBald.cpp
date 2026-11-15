@@ -8,6 +8,7 @@ CMosquitoBald::CMosquitoBald(void)
 {
 	m_fHitImpulseScale = 1.f;
 	m_bLastBlowoutUpdate = false;
+	m_secondaryHitRemainder = 0;
 }
 
 CMosquitoBald::~CMosquitoBald(void)
@@ -78,45 +79,64 @@ void CMosquitoBald::Affect(SZoneObjectInfo* O)
 	}
 }
 
-void CMosquitoBald::UpdateSecondaryHit()
+void CMosquitoBald::UpdateSecondaryHit(u32 dt)
 {
-	if (m_dwAffectFrameNum == Device.dwFrame)
-		return;
-
-	m_dwAffectFrameNum = Device.dwFrame;
-	if (Device.dwPrecacheFrame)
-		return;
-
-	OBJECT_INFO_VEC_IT it;
-	for (it = m_ObjectInfoMap.begin(); m_ObjectInfoMap.end() != it; ++it)
+	if (dt == 0 || Device.dwPrecacheFrame)
 	{
-		if (!(*it).object->getDestroy())
+		m_secondaryHitRemainder = 0;
+		return;
+	}
+
+	u32 ticks = 1;
+	if (m_eHitTypeBlowout == ALife::eHitTypeBurn || m_eHitTypeBlowout == ALife::eHitTypeLightBurn)
+	{
+		// Preserve per-hit protection and the former 60 FPS damage rate.
+		// Bound catch-up after stalls; never accumulate inactive/precache time.
+		m_secondaryHitRemainder += _min(dt, u32(250)) * 60;
+		ticks = m_secondaryHitRemainder / 1000;
+		m_secondaryHitRemainder %= 1000;
+	}
+	else
+	{
+		// Keep non-thermal anomalies on their existing update path.
+		m_secondaryHitRemainder = 0;
+		if (m_dwAffectFrameNum == Device.dwFrame)
+			return;
+		m_dwAffectFrameNum = Device.dwFrame;
+	}
+	for (u32 tick = 0; tick < ticks; ++tick)
+	{
+		OBJECT_INFO_VEC_IT it;
+		for (it = m_ObjectInfoMap.begin(); m_ObjectInfoMap.end() != it; ++it)
 		{
-			CPhysicsShellHolder* pGameObject = smart_cast<CPhysicsShellHolder*>((&(*it))->object);
-			if (!pGameObject) return;
+			if (!(*it).object->getDestroy())
+			{
+				CPhysicsShellHolder* pGameObject = smart_cast<CPhysicsShellHolder*>((&(*it))->object);
+				if (!pGameObject) continue;
 
-			if ((&(*it))->zone_ignore) return;
-			Fvector P;
-			XFORM().transform_tiny(P, CFORM()->getSphere().P);
+				if ((&(*it))->zone_ignore) continue;
+				Fvector P;
+				XFORM().transform_tiny(P, CFORM()->getSphere().P);
 
-			Fvector hit_dir;
-			hit_dir.set(::Random.randF(-.5f, .5f),
-			            ::Random.randF(.0f, 1.f),
-			            ::Random.randF(-.5f, .5f));
-			hit_dir.normalize();
+				Fvector hit_dir;
+				hit_dir.set(::Random.randF(-.5f, .5f),
+				            ::Random.randF(.0f, 1.f),
+				            ::Random.randF(-.5f, .5f));
+				hit_dir.normalize();
 
-			Fvector position_in_bone_space;
+				Fvector position_in_bone_space;
 
-			VERIFY(!pGameObject->getDestroy());
+				VERIFY(!pGameObject->getDestroy());
 
-			float dist = pGameObject->Position().distance_to(P) - pGameObject->Radius();
-			float power = m_fSecondaryHitPower * RelativePower(dist > 0.f ? dist : 0.f, Radius());
-			if (power < 0.0f)
-				return;
+				float dist = pGameObject->Position().distance_to(P) - pGameObject->Radius();
+				float power = m_fSecondaryHitPower * RelativePower(dist > 0.f ? dist : 0.f, Radius());
+				if (power <= 0.0f)
+					continue;
 
-			float impulse = m_fHitImpulseScale * power * pGameObject->GetMass();
-			position_in_bone_space.set(0.f, 0.f, 0.f);
-			CreateHit(pGameObject->ID(), ID(), hit_dir, power, 0, position_in_bone_space, impulse, m_eHitTypeBlowout);
+				float impulse = m_fHitImpulseScale * power * pGameObject->GetMass();
+				position_in_bone_space.set(0.f, 0.f, 0.f);
+				CreateHit(pGameObject->ID(), ID(), hit_dir, power, 0, position_in_bone_space, impulse, m_eHitTypeBlowout);
+			}
 		}
 	}
 }

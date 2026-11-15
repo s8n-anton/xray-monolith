@@ -528,6 +528,7 @@ void CCustomZone::UpdateWorkload(u32 dt)
 
 	if (!IsEnabled())
 	{
+		UpdateSecondaryHit(0);
 		if (m_actor_effector)
 			m_actor_effector->Stop();
 		return;
@@ -572,7 +573,11 @@ void CCustomZone::UpdateWorkload(u32 dt)
 
 	if (m_zone_flags.test(eUseSecondaryHit) && m_eZoneState != eZoneStateIdle && m_eZoneState != eZoneStateDisabled)
 	{
-		UpdateSecondaryHit();
+		UpdateSecondaryHit(dt);
+	}
+	else
+	{
+		UpdateSecondaryHit(0);
 	}
 }
 

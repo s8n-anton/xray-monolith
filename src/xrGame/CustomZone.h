@@ -199,7 +199,7 @@ protected:
 	virtual bool BlowoutState();
 	virtual bool AccumulateState();
 
-	virtual void UpdateSecondaryHit()
+	virtual void UpdateSecondaryHit(u32 dt)
 	{
 	};
 
