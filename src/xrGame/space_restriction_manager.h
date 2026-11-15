@@ -38,6 +38,7 @@ private:
 protected:
 	SPACE_RESTRICTIONS m_space_restrictions;
 	CLIENT_RESTRICTIONS* m_clients;
+	u64 m_defaults_revision = 0;
 
 public:
 	using CSpaceRestrictionHolder::restriction;
