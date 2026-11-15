@@ -66,4 +66,7 @@ extern XRCORE_API void thread_spawn(
 	void* arglist
 );
 
+// The caller owns the returned thread handle.
+extern XRCORE_API HANDLE thread_spawn_ex(thread_t* entry, const char* name, unsigned stack, void* arglist);
+
 #endif //__XR_MATH_H__

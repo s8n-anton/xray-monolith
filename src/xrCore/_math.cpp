@@ -400,6 +400,27 @@ void thread_spawn(thread_t* entry, const char* name, unsigned stack, void* argli
 	_beginthread(thread_entry, stack, startup);
 }
 
+static unsigned __stdcall thread_entry_ex(void* arg)
+{
+    thread_entry(arg);
+    return 0;
+}
+
+HANDLE thread_spawn_ex(thread_t* entry, const char* name, unsigned stack, void* arglist)
+{
+    Debug._initialize(false);
+
+    THREAD_STARTUP* startup = xr_new<THREAD_STARTUP>();
+    startup->entry = entry;
+    startup->name = (char*)name;
+    startup->args = arglist;
+
+    auto handle = (HANDLE)_beginthreadex(nullptr, stack, thread_entry_ex, startup, 0, nullptr);
+    if (!handle)
+        xr_delete(startup);
+    return handle;
+}
+
 //void spline1(float t, Fvector* p, Fvector* ret)
 //{
 //    float t2 = t * t;
