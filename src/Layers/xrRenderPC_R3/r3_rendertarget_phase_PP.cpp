@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "../../xrEngine/UnderFirePostprocess.h"
 #include "r3_rendertarget.h"
 
 void CRenderTarget::u_calc_tc_noise(Fvector2& p0, Fvector2& p1)
@@ -86,7 +87,7 @@ BOOL CRenderTarget::u_need_PP()
 		int _b = _abs((int)(param_color_add.z * 255));
 		if (_r > 2 || _g > 2 || _b > 2) _cadd = true;
 	}
-	return _blur || _gray || _noise || _dual || _cbase || _cadd || u_need_CM();
+	return _blur || _gray || _noise || _dual || _cbase || _cadd || u_need_CM() || get_under_fire_edge_blur() > 0.002f;
 }
 
 bool CRenderTarget::u_need_CM()
@@ -167,6 +168,8 @@ void CRenderTarget::phase_pp()
 	static shared_str s_colormap = "c_colormap";
 	RCache.set_c(s_brightness, p_brightness.x, p_brightness.y, p_brightness.z, 0);
 	RCache.set_c(s_colormap, param_color_map_influence, param_color_map_interpolate, 0, 0);
+	static shared_str s_under_fire_blur = "c_under_fire_blur";
+	RCache.set_c(s_under_fire_blur, get_under_fire_edge_blur(), 0, 0, 0);
 	RCache.set_Geometry(g_postprocess);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 }

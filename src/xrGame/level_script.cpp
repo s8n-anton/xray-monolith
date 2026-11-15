@@ -7,6 +7,7 @@
 ////////////////////////////////////////////////////////////////////////////
 
 #include "pch_script.h"
+#include "../xrEngine/UnderFirePostprocess.h"
 #include "level.h"
 #include "actor.h"
 #include "script_game_object.h"
@@ -2220,6 +2221,8 @@ script_rq_result g_get_target_result()
 	return g_get_target_result(TT_CAMERA);
 }
 
+void set_under_fire_lens(float world, float hands);
+
 u8 get_active_cam()
 {
 	CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
@@ -2711,6 +2714,8 @@ void CLevel::script_register(lua_State* L)
 
 			def("spawn_item", &spawn_section),
 			def("get_active_cam", &get_active_cam),
+			def("set_under_fire_lens", &set_under_fire_lens),
+			def("set_under_fire_edge_blur", &set_under_fire_edge_blur),
 			def("set_active_cam", &set_active_cam),
 			def("get_start_time", &get_start_time),
 			def("get_view_entity", &get_view_entity_script),
