@@ -14,6 +14,7 @@
 #include "space_restriction_shape.h"
 #include "space_restriction_composition.h"
 #include "restriction_space.h"
+#include "restriction_strings.h"
 
 #pragma warning(push)
 #pragma warning(disable:4995)
@@ -36,61 +37,7 @@ void CSpaceRestrictionHolder::clear()
 
 shared_str CSpaceRestrictionHolder::normalize_string(shared_str space_restrictors)
 {
-	u32 n = xr_strlen(space_restrictors);
-	if (!n)
-		return ("");
-
-	//1. parse the string, copying to temp buffer with leading zeroes, storing pointers in vector
-	LPSTR* strings = (LPSTR*)_alloca(MAX_RESTRICTION_PER_TYPE_COUNT * sizeof(LPSTR));
-	LPSTR* string_current = strings;
-
-	LPSTR temp_string = (LPSTR)_alloca((n + 1) * sizeof(char));
-	LPCSTR I = *space_restrictors;
-	LPSTR i = temp_string, j = i;
-	for (; *I; ++I, ++i)
-	{
-		if (*I != ',')
-		{
-			*i = *I;
-			continue;
-		}
-
-		*i = 0;
-		VERIFY(u32(string_current - strings) < MAX_RESTRICTION_PER_TYPE_COUNT);
-		*string_current = j;
-		++string_current;
-		j = i + 1;
-	}
-	if (string_current == strings)
-		return (space_restrictors);
-
-	*i = 0;
-	VERIFY(u32(string_current - strings) < MAX_RESTRICTION_PER_TYPE_COUNT);
-	*string_current = j;
-	++string_current;
-
-	//2. sort the vector (svector???)
-	std::sort(strings, string_current, pred_str());
-
-	//3. copy back to another temp string, based on sorted vector
-	LPSTR result_string = (LPSTR)_alloca((n + 1) * sizeof(char));
-	LPSTR pointer = result_string;
-	{
-		LPSTR* I = strings;
-		LPSTR* E = string_current;
-		for (; I != E; ++I)
-		{
-			for (LPSTR i = *I; *i; ++i, ++pointer)
-				*pointer = *i;
-
-			*pointer = ',';
-			++pointer;
-		}
-	}
-	*(pointer - 1) = 0;
-
-	//4. finally, dock shared_str
-	return (result_string);
+    return restriction_strings::normalize(*space_restrictors).c_str();
 }
 
 SpaceRestrictionHolder::CBaseRestrictionPtr CSpaceRestrictionHolder::restriction(shared_str space_restrictors)
@@ -115,7 +62,6 @@ SpaceRestrictionHolder::CBaseRestrictionPtr CSpaceRestrictionHolder::restriction
 void CSpaceRestrictionHolder::register_restrictor(CSpaceRestrictor* space_restrictor,
                                                   const RestrictionSpace::ERestrictorTypes& restrictor_type)
 {
-	string4096 m_temp_string;
 	shared_str space_restrictors = space_restrictor->cName();
 	if (restrictor_type != RestrictionSpace::eDefaultRestrictorTypeNone)
 	{
@@ -128,12 +74,8 @@ void CSpaceRestrictionHolder::register_restrictor(CSpaceRestrictor* space_restri
 			NODEFAULT;
 		temp1 = *temp;
 
-		if (xr_strlen(*temp) && xr_strlen(space_restrictors))
-			strconcat(sizeof(m_temp_string), m_temp_string, **temp, ",", *space_restrictors);
-		else
-			strconcat(sizeof(m_temp_string), m_temp_string, **temp, *space_restrictors);
-
-		*temp = normalize_string(m_temp_string);
+		const xr_string joined = restriction_strings::join(**temp, *space_restrictors);
+		*temp = normalize_string(joined.c_str());
 
 		if (xr_strcmp(*temp, temp1))
 			on_default_restrictions_changed();
@@ -155,29 +97,11 @@ void CSpaceRestrictionHolder::register_restrictor(CSpaceRestrictor* space_restri
 
 bool try_remove_string(shared_str& search_string, const shared_str& string_to_search)
 {
-	bool found = false;
-	string256 temp;
-	string4096 temp1;
-	*temp1 = 0;
-	for (int i = 0, j = 0, n = _GetItemCount(*search_string); i < n; ++i, ++j)
-	{
-		if (xr_strcmp(string_to_search, _GetItem(*search_string, i, temp)))
-		{
-			if (j)
-				xr_strcat(temp1, ",");
-			xr_strcat(temp1, temp);
-			continue;
-		}
-
-		found = true;
-		--j;
-	}
-
-	if (!found)
-		return (false);
-
-	search_string = temp1;
-	return (true);
+    const xr_string result = restriction_strings::difference(*search_string, *string_to_search);
+    if (!xr_strcmp(result.c_str(), *search_string))
+        return false;
+    search_string = result.c_str();
+    return true;
 }
 
 void CSpaceRestrictionHolder::unregister_restrictor(CSpaceRestrictor* space_restrictor)

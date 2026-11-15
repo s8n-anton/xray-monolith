@@ -12,6 +12,7 @@
 #include "space_restriction_manager.h"
 #include "space_restriction_bridge.h"
 #include "object_broker.h"
+#include "restriction_strings.h"
 
 const u32 time_to_delete = 300000;
 
@@ -20,6 +21,7 @@ struct CSpaceRestrictionManager::CClientRestriction
 	CRestrictionPtr m_restriction;
 	shared_str m_base_out_restrictions;
 	shared_str m_base_in_restrictions;
+	u64 m_defaults_revision = 0;
 };
 
 CSpaceRestrictionManager::CSpaceRestrictionManager()
@@ -53,6 +55,7 @@ void show_restriction(const CRestrictionPtr& restriction)
 void CSpaceRestrictionManager::clear()
 {
 	m_clients->clear();
+	m_defaults_revision = 0;
 	delete_data(m_space_restrictions);
 
 	CSpaceRestrictionHolder::clear();
@@ -97,9 +100,15 @@ shared_str CSpaceRestrictionManager::base_out_restrictions(ALife::_OBJECT_ID id)
 
 CSpaceRestrictionManager::CRestrictionPtr CSpaceRestrictionManager::restriction(ALife::_OBJECT_ID id)
 {
-	CLIENT_RESTRICTIONS::iterator I = m_clients->find(id);
-	VERIFY(m_clients->end() != I);
-	return ((*I).second.m_restriction);
+    CLIENT_RESTRICTIONS::iterator I = m_clients->find(id);
+    VERIFY(m_clients->end() != I);
+    CClientRestriction& client = I->second;
+    // An applied border belongs to an active path search. Refresh only after
+    // remove_border(), before the next query/search uses this client.
+    if (client.m_defaults_revision != m_defaults_revision &&
+        (!client.m_restriction || !client.m_restriction->applied()))
+        restrict(id, client.m_base_out_restrictions, client.m_base_in_restrictions);
+    return client.m_restriction;
 }
 
 IC void CSpaceRestrictionManager::collect_garbage()
@@ -139,6 +148,7 @@ void CSpaceRestrictionManager::restrict(ALife::_OBJECT_ID id, shared_str out_res
 	(*m_clients)[id].m_restriction = restriction(merged_out_restrictions, merged_in_restrictions);
 	(*m_clients)[id].m_base_out_restrictions = out_restrictors;
 	(*m_clients)[id].m_base_in_restrictions = in_restrictors;
+	(*m_clients)[id].m_defaults_revision = m_defaults_revision;
 
 	collect_garbage();
 }
@@ -172,15 +182,16 @@ bool CSpaceRestrictionManager::accessible(ALife::_OBJECT_ID id, u32 level_vertex
 CSpaceRestrictionManager::CRestrictionPtr CSpaceRestrictionManager::restriction(
 	shared_str out_restrictors, shared_str in_restrictors)
 {
-	string4096 m_temp;
 	if (!xr_strlen(out_restrictors) && !xr_strlen(in_restrictors))
 		return (0);
 
 	out_restrictors = normalize_string(out_restrictors);
 	in_restrictors = normalize_string(in_restrictors);
 
-	strconcat(sizeof(m_temp), m_temp, *out_restrictors, "\x01", *in_restrictors);
-	shared_str space_restrictions = m_temp;
+	xr_string key = *out_restrictors;
+	key += '\x01';
+	key += *in_restrictors;
+	shared_str space_restrictions = key.c_str();
 
 	SPACE_RESTRICTIONS::const_iterator I = m_space_restrictions.find(space_restrictions);
 	if (I != m_space_restrictions.end())
@@ -209,34 +220,12 @@ bool CSpaceRestrictionManager::restriction_presented(shared_str restrictions, sh
 
 IC void CSpaceRestrictionManager::join_restrictions(shared_str& restrictions, shared_str update)
 {
-	string4096 m_temp1;
-	string4096 m_temp2;
-	xr_strcpy(m_temp2, *restrictions);
-	for (u32 i = 0, n = _GetItemCount(*update), count = xr_strlen(m_temp2); i < n; ++i)
-		if (!restriction_presented(m_temp2, _GetItem(*update, i, m_temp1)))
-		{
-			if (count)
-				xr_strcat(m_temp2, ",");
-			xr_strcat(m_temp2, m_temp1);
-			++count;
-		}
-	restrictions = shared_str(m_temp2);
+    restrictions = restriction_strings::join(*restrictions, *update).c_str();
 }
 
 IC void CSpaceRestrictionManager::difference_restrictions(shared_str& restrictions, shared_str update)
 {
-	string4096 m_temp1;
-	string4096 m_temp2;
-	xr_strcpy(m_temp2, "");
-	for (u32 i = 0, n = _GetItemCount(*restrictions), count = 0; i < n; ++i)
-		if (!restriction_presented(update, _GetItem(*restrictions, i, m_temp1)))
-		{
-			if (count)
-				xr_strcat(m_temp2, ",");
-			xr_strcat(m_temp2, m_temp1);
-			++count;
-		}
-	restrictions = shared_str(m_temp2);
+    restrictions = restriction_strings::difference(*restrictions, *update).c_str();
 }
 
 void CSpaceRestrictionManager::add_restrictions(ALife::_OBJECT_ID id, shared_str add_out_restrictions,
@@ -311,8 +300,6 @@ void CSpaceRestrictionManager::change_restrictions(ALife::_OBJECT_ID id, shared_
 
 void CSpaceRestrictionManager::on_default_restrictions_changed()
 {
-	CLIENT_RESTRICTIONS::const_iterator I = m_clients->begin();
-	CLIENT_RESTRICTIONS::const_iterator E = m_clients->end();
-	for (; I != E; ++I)
-		restrict((*I).first, (*I).second.m_base_out_restrictions, (*I).second.m_base_in_restrictions);
+    // Coalesce all changes until each client actually queries its restrictions.
+    ++m_defaults_revision;
 }
