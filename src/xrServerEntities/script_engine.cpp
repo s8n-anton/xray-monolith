@@ -245,7 +245,7 @@ void CScriptEngine::lua_error_not_crash(lua_State* L)
     auto stack = get_lua_stack(L);
     for (auto const& s : stack)
         Msg("! [BusyHandsDebug] %s", s.c_str());
-    xrLogger::FlushLog();
+    FlushLog();
 
     xr_string lua_error_line = "";
     for (auto const& s : stack)
