@@ -31,6 +31,10 @@ extern bool g_b_ClearGameCaptions;
 void CLevel::remove_objects()
 {
 	PROF_EVENT("remove_objects");
+#ifdef SPAWN_ANTIFREEZE
+    // Stop model loading before objects, Lua state and renderer caches are cleared.
+    StopPrefetchThread();
+#endif
 	if (!IsGameTypeSingle()) Msg("CLevel::remove_objects - Start");
 	BOOL b_stored = psDeviceFlags.test(rsDisableObjectsAsCrows);
 

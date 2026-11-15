@@ -80,39 +80,14 @@ u32 lvInterpSteps = 0;
 #ifdef SPAWN_ANTIFREEZE
 BOOL spawn_antifreeze = TRUE;
 BOOL spawn_antifreeze_debug = FALSE;
-static HANDLE prefetch_thread_signal;
-
-static void unpausePrefetchThreadSignal()
-{
-	//if (spawn_antifreeze_debug) Msg("prefetch_thread_signal Set");
-	SetEvent(prefetch_thread_signal);
-}
-
-static void pausePrefetchThreadSignal()
-{
-	//if (spawn_antifreeze_debug) Msg("prefetch_thread_signal Reset");
-	ResetEvent(prefetch_thread_signal);
-}
-
-static void closePrefetchThreadSignal()
-{
-	if (spawn_antifreeze_debug) Msg("prefetch_thread_signal Close");
-	CloseHandle(prefetch_thread_signal);
-}
-
-static void createPrefetchThreadSignal()
-{
-	if (spawn_antifreeze_debug) Msg("prefetch_thread_signal CreateEvent");
-	prefetch_thread_signal = CreateEvent(nullptr, TRUE, FALSE, nullptr);
-}
-
 struct spawn_and_prefetch_events
 {
 	NET_Queue_Event* spawn_events = nullptr;
     spawn_events_data_map* spawn_events_data = nullptr;
     prefetch_event_queue* prefetch_events = nullptr;
     models_set* prefetched_models = nullptr;
-    bool* closeSignal = nullptr;
+    HANDLE work_signal = nullptr;
+    HANDLE stop_signal = nullptr;
     xrSRWLock* prefetch_lock = nullptr;
 };
 
@@ -278,9 +253,12 @@ CLevel::CLevel() :
     spawn_events_data = xr_new<spawn_events_data_map>();
     prefetch_events = xr_new<prefetch_event_queue>();
     prefetched_models = xr_new<models_set>();
-    auto events = new spawn_and_prefetch_events({ spawn_events, spawn_events_data, prefetch_events, prefetched_models, &closeSignal, &prefetch_lock });
-    createPrefetchThreadSignal();
-    thread_spawn(ProcessPrefetchEvents, "Pre-Spawn Prefetcher Thread", 0, events);
+    prefetch_thread_signal = CreateEvent(nullptr, TRUE, FALSE, nullptr);
+    prefetch_stop_signal = CreateEvent(nullptr, TRUE, FALSE, nullptr);
+    R_ASSERT(prefetch_thread_signal && prefetch_stop_signal);
+    auto events = new spawn_and_prefetch_events({ spawn_events, spawn_events_data, prefetch_events, prefetched_models, prefetch_thread_signal, prefetch_stop_signal, &prefetch_lock });
+    prefetch_thread = thread_spawn_ex(ProcessPrefetchEvents, "Pre-Spawn Prefetcher Thread", 0, events);
+    R_ASSERT(prefetch_thread);
     Msg("CLevel::CLevel() Spawn Antifreeze initialized");
 #endif
 
@@ -293,6 +271,9 @@ extern CAI_Space* g_ai_space;
 CLevel::~CLevel()
 {
     PROF_EVENT("CLevel::~CLevel");
+#ifdef SPAWN_ANTIFREEZE
+    StopPrefetchThread(); // also covers destruction without net_Stop
+#endif
     //crash_saving::save_impl = nullptr; // CLevel not available, disable crash save
     xr_delete(g_player_hud);
     delete_data(m_script_attachments);
@@ -340,8 +321,6 @@ CLevel::~CLevel()
     xr_delete(spawn_events_data);
     xr_delete(prefetch_events);
     xr_delete(prefetched_models);
-    closeSignal = true; // signal ProcessPrefetchEvents thread to exit
-    unpausePrefetchThreadSignal();
 #endif
 
     xr_delete(m_pBulletManager);
@@ -561,6 +540,31 @@ void CLevel::SortSpawnEventsQueue()
     std::stable_sort(queue.begin(), queue.end(), [this](const NET_Event& a, const NET_Event& b) { return SpawnEventCompare(a, b); });
 }
 
+void CLevel::StopPrefetchThread()
+{
+    if (!prefetch_thread)
+        return;
+
+    R_ASSERT(SetEvent(prefetch_stop_signal));
+    // Do not hold prefetch_lock while joining: the worker publishes its last batch.
+    R_ASSERT(WaitForSingleObject(prefetch_thread, INFINITE) == WAIT_OBJECT_0);
+    CloseHandle(prefetch_thread);
+    prefetch_thread = nullptr;
+    CloseHandle(prefetch_thread_signal);
+    prefetch_thread_signal = nullptr;
+    CloseHandle(prefetch_stop_signal);
+    prefetch_stop_signal = nullptr;
+
+    // Preserve pending spawn packets, but do no more background model loading.
+    for (auto& E : *prefetch_events)
+    {
+        spawn_events->insert(E.p);
+        spawn_events_data->emplace(E.id, E);
+    }
+    prefetch_events->clear();
+    if (spawn_antifreeze_debug) Msg("[Spawn Antifreeze] worker joined before level teardown");
+}
+
 void CLevel::ProcessPrefetchEvents(void* args)
 {
     auto events = reinterpret_cast<spawn_and_prefetch_events*>(args);
@@ -568,17 +572,17 @@ void CLevel::ProcessPrefetchEvents(void* args)
     auto spawn_events_data = events->spawn_events_data;
     auto prefetch_events = events->prefetch_events;
     auto prefetched_models = events->prefetched_models;
-    auto closeSignal = events->closeSignal;
+    HANDLE signals[] = { events->stop_signal, events->work_signal };
     auto prefetch_lock = events->prefetch_lock;
 
     while (true)
     {
-        WaitForSingleObject(prefetch_thread_signal, INFINITE); // wait for prefetch queue event to be signaled
+        const DWORD wake = WaitForMultipleObjects(2, signals, FALSE, INFINITE);
+        R_ASSERT(wake == WAIT_OBJECT_0 || wake == WAIT_OBJECT_0 + 1);
 
-        if (*closeSignal == true)
+        if (wake == WAIT_OBJECT_0)
         {
             if (spawn_antifreeze_debug) Msg("[ProcessPrefetchEvents] closeSignal received, destroying thread");
-            closePrefetchThreadSignal();
             delete events;
             return;
         }
@@ -588,7 +592,7 @@ void CLevel::ProcessPrefetchEvents(void* args)
             if (prefetch_events->empty())
             {
                 if (spawn_antifreeze_debug) Msg("[ProcessPrefetchEvents] called, but prefetch_events queue is empty");
-                pausePrefetchThreadSignal();
+                ResetEvent(events->work_signal);
                 continue;
             }
         }
@@ -599,13 +603,16 @@ void CLevel::ProcessPrefetchEvents(void* args)
             xrSRWLockGuard g(prefetch_lock);
             if (spawn_antifreeze_debug) Msg("[ProcessPrefetchEvents] started, queue size %d", prefetch_events->size());
             saved_prefetch_events.swap(*prefetch_events); // move the events to temp queue, so we can continue processing prefetch_events in the main thread
-            pausePrefetchThreadSignal();
+            ResetEvent(events->work_signal);
         }
 
         for (const auto& E : saved_prefetch_events)
         {
             for (const auto& model : E.models)
             {
+                // Finish the current model, then skip further I/O during teardown.
+                if (WaitForSingleObject(events->stop_signal, 0) == WAIT_OBJECT_0)
+                    break;
                 bool not_prefetched = false;
 
                 {
@@ -744,7 +751,7 @@ void CLevel::ProcessGameEvents()
 
 //AVO: spawn antifreeze implementation, originally by alpet, reritten by demonized
 #ifdef SPAWN_ANTIFREEZE
-			if (spawn_antifreeze && g_bootComplete)
+			if (spawn_antifreeze && prefetch_thread && g_bootComplete)
 			{
 				// Postpone M_EVENT for postponed spawns
 				//if (M_EVENT == ID && PostponedSpawn(dest))
@@ -931,7 +938,7 @@ void CLevel::ProcessGameEvents()
 	{
 		xrSRWLockGuard g(prefetch_lock);
 		prefetch_events->insert(prefetch_events->end(), events_to_prefetch.begin(), events_to_prefetch.end());
-		unpausePrefetchThreadSignal();
+		SetEvent(prefetch_thread_signal);
 	}
 #endif
 
