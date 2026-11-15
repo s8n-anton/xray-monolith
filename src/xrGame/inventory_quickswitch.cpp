@@ -283,11 +283,16 @@ void CInventory::ActivateDeffered()
 
 PIItem CInventory::GetNextActiveGrenade()
 {
+	const auto* active_grenade = smart_cast<CGrenade*>(ActiveItem());
+	if (!active_grenade)
+		return nullptr;
+
+	const shared_str active_section = active_grenade->cNameSect();
 	// (c) NanoBot
 	xr_vector<shared_str> types_sect_grn; // òåêóùèé ñïèñîê ñåêöèé ãðàíàò
 	// Íàõîäèì ñïèñîê ñåêöèé ãðàíàò ðàçíûõ òèïîâ â àêòèâå
 	// â m_belt èëè m_ruck íåò ãðàíàòû êîòîðóþ àêòîð äåðæèò â ðóêàõ, ò.å. this
-	types_sect_grn.push_back(ActiveItem()->cast_game_object()->cNameSect());
+	types_sect_grn.push_back(active_section);
 	int count_types = 1; // òåêóùèå êîëè÷åñòâî òèïîâ ãðàíàò â àêòèâå
 	TIItemContainer::iterator it = m_ruck.begin();
 	TIItemContainer::iterator it_e = m_ruck.end();
@@ -322,7 +327,7 @@ PIItem CInventory::GetNextActiveGrenade()
 		xr_vector<shared_str>::const_iterator E = types_sect_grn.end();
 		for (; I != E; ++I)
 		{
-			if (!xr_strcmp(ActiveItem()->cast_game_object()->cNameSect(), *I)) // åñëè ñîâïàäàþò
+			if (!xr_strcmp(active_section, *I)) // åñëè ñîâïàäàþò
 				break;
 			curr_num++;
 		}
@@ -347,6 +352,9 @@ PIItem CInventory::GetNextActiveGrenade()
 
 bool CInventory::ActivateNextGrenage()
 {
+	// Consume the deferred request even if the active grenade has been removed.
+	m_change_after_deactivate = false;
+
 	if (m_iActiveSlot == NO_ACTIVE_SLOT)
 		return false;
 
@@ -361,7 +369,6 @@ bool CInventory::ActivateNextGrenage()
 	PIItem current_item = ActiveItem();
 	if (current_item)
 	{
-		m_change_after_deactivate = false;
 		Ruck(current_item);
 		Slot(new_item->BaseSlot(), new_item);
 	}
