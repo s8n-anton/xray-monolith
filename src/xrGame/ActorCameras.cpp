@@ -476,6 +476,27 @@ float offsetZ = 0;
 float viewportNearOffset = 0;
 float firstPersonDeathHeadScale = 3.f;
 
+namespace
+{
+	float underFireWorldTarget = 0.f;
+	float underFireHudTarget = 0.f;
+	float underFireWorld = 0.f;
+	float underFireHud = 0.f;
+	u32 underFireLastUpdate = 0;
+
+	float approach_under_fire_lens(float current, float target, float dt, float response)
+	{
+		return current + (target - current) * (1.f - std::exp(-dt / response));
+	}
+}
+
+void set_under_fire_lens(float world, float hands)
+{
+	underFireWorldTarget = std::isfinite(world) ? std::clamp(world, 0.f, 0.20f) : 0.f;
+	underFireHudTarget = std::isfinite(hands) ? std::clamp(hands, 0.f, 0.12f) : 0.f;
+	underFireLastUpdate = Device.dwTimeGlobal;
+}
+
 void CActor::cam_Update(float dt, float fFOV)
 {
 	if (m_holder) return;
@@ -496,9 +517,25 @@ void CActor::cam_Update(float dt, float fFOV)
 				psHUD_FOV = pDevice->GetHudFov();
 			else
 				psHUD_FOV = psHUD_FOV_def;
+
+			const bool fresh = g_Alive() && Device.dwTimeGlobal - underFireLastUpdate < 300;
+			const float worldTarget = fresh ? underFireWorldTarget : 0.f;
+			const float hudTarget = fresh ? underFireHudTarget : 0.f;
+			underFireWorld = approach_under_fire_lens(underFireWorld, worldTarget, dt,
+				worldTarget > underFireWorld ? 0.10f : 0.17f);
+			underFireHud = approach_under_fire_lens(underFireHud, hudTarget, dt,
+				hudTarget > underFireHud ? 0.12f : 0.18f);
+			if (g_Alive() && !IsZoomAimingMode())
+			{
+				fFOV *= 1.f - underFireWorld;
+				psHUD_FOV *= 1.f - underFireHud;
+			}
 		}
 		else
+		{
 			psHUD_FOV = psHUD_FOV_def;
+			underFireWorld = underFireHud = 0.f;
+		}
 	}
 
 	if (cam_freelook != eflDisabled && cam_active != eacFreeLook)

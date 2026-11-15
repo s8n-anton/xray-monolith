@@ -3,6 +3,8 @@
 //////////////////////////////////////////////////////////////////////
 
 #include "stdafx.h"
+#include "UnderFirePostprocess.h"
+#include <atomic>
 #include "igame_level.h"
 #include "igame_persistent.h"
 
@@ -13,6 +15,26 @@
 #include "EffectorPP.h"
 
 #include "x_ray.h"
+
+namespace
+{
+	std::atomic<float> underFireEdgeBlur{0.f};
+	std::atomic<u32> underFireEdgeBlurTime{0};
+}
+
+void set_under_fire_edge_blur(float amount)
+{
+	underFireEdgeBlur.store(std::isfinite(amount) ? std::clamp(amount, 0.f, 1.f) : 0.f, std::memory_order_relaxed);
+	underFireEdgeBlurTime.store(Device.dwTimeGlobal, std::memory_order_release);
+}
+
+float get_under_fire_edge_blur()
+{
+	const u32 updated = underFireEdgeBlurTime.load(std::memory_order_acquire);
+	if (Device.dwTimeGlobal - updated > 300)
+		return 0.f;
+	return underFireEdgeBlur.load(std::memory_order_relaxed);
+}
 #include "gamefont.h"
 #include "render.h"
 

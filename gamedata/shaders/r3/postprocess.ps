@@ -16,6 +16,7 @@ Texture2D 	s_base0;
 Texture2D 	s_base1;
 Texture2D 	s_noise;
 uniform float4 		c_brightness;
+#include "under_fire_blur.h"
 
 //////////////////////////////////////////////////////////////////////////////////////////
 // Pixel
@@ -26,6 +27,7 @@ float4 main( p_postpr I ) : SV_Target
 	float3	t_0 	= s_base0.Sample( smp_rtlinear, I.Tex0);
 	float3	t_1 	= s_base1.Sample( smp_rtlinear, I.Tex1);
 	float3 	image	= (t_0+t_1)*.5;					// add_d2
+	image = under_fire_peripheral_blur(image, (I.Tex0 + I.Tex1) * 0.5);
 	float	gray 	= dot		(image,I.Gray);			// dp3
 			image 	= lerp 		(gray,image,I.Gray.w);		// mul/mad
 
