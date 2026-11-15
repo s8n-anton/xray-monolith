@@ -124,8 +124,14 @@ bool file_handle_internal(LPCSTR file_name, u32& size, int& file_handle)
 	if (open_internal(file_name, file_handle))
 	{
 		Sleep(1);
-		if (open_internal(file_name, file_handle))
+		const errno_t open_error = open_internal(file_name, file_handle);
+		if (open_error)
+		{
+			const DWORD win_error = GetLastError();
+			Msg("! FileDownload open failed: errno=%d win32=%lu maxstdio=%d file=%s",
+				int(open_error), win_error, _getmaxstdio(), file_name);
 			return (false);
+		}
 	}
 
 	size = _filelength(file_handle);
