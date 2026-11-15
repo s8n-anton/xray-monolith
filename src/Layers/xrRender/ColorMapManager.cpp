@@ -10,6 +10,17 @@ ColorMapManager::ColorMapManager()
 	m_CMap[1] = dxRenderDeviceRender::Instance().Resources->_CreateTexture("$user$cmap1");
 }
 
+ColorMapManager::~ColorMapManager()
+{
+	if (m_TexCache.empty())
+		return;
+
+	auto& resources = *dxRenderDeviceRender::Instance().Resources;
+	xrCriticalSectionGuard guard(resources.creationGuard);
+	for (const auto& entry : m_TexCache)
+		--entry.second->m_colorMapCacheRefs;
+}
+
 void ColorMapManager::SetTextures(const shared_str& tex0, const shared_str& tex1)
 {
 	UpdateTexture(tex0, 0);
@@ -25,24 +36,21 @@ void ColorMapManager::UpdateTexture(const shared_str& strTexName, int iTex)
 
 	if (strTexName.size())
 	{
-		map_TexIt I = m_TexCache.find(strTexName);
-		if (I != m_TexCache.end())
+		auto cached = m_TexCache.find(strTexName);
+		if (cached == m_TexCache.end())
 		{
-			ID3DBaseTexture* e0 = I->second->surface_get();
-			m_CMap[iTex]->surface_set(e0);
-			_RELEASE(e0);
+			auto& resources = *dxRenderDeviceRender::Instance().Resources;
+			// Register the cache owner before an eviction pass can see the texture.
+			xrCriticalSectionGuard guard(resources.creationGuard);
+			ref_texture texture;
+			texture.create(strTexName.c_str());
+			cached = m_TexCache.emplace(strTexName, texture).first;
+			++cached->second->m_colorMapCacheRefs;
 		}
-		else
-		{
-			ref_texture tmp;
-			tmp.create(strTexName.c_str());
 
-			m_TexCache.insert(mk_pair(strTexName, tmp));
-
-			ID3DBaseTexture* e0 = tmp->surface_get();
-			m_CMap[iTex]->surface_set(e0);
-			_RELEASE(e0);
-		}
+		ID3DBaseTexture* surface = cached->second->surface_get();
+		m_CMap[iTex]->surface_set(surface);
+		_RELEASE(surface);
 	}
 	else
 	{

@@ -17,6 +17,8 @@ class dx10ConstantBuffer;
 // defs
 class ECORE_API CResourceManager
 {
+	friend class ColorMapManager;
+
 private:
 	struct str_pred
 	{

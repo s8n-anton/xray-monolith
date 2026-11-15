@@ -601,6 +601,8 @@ void CResourceManager::EvictStalledTextures() {
   u32 scanned = 0;
   for (; I != m_textures.end() && scanned < batch_size; ++I, ++scanned) {
     CTexture *tex = I->second;
+    if (tex->m_colorMapCacheRefs != 0)
+      continue;
     if (tex->flags.bUser) {
 #ifdef DEBUG
       skip_user++;

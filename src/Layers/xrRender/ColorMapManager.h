@@ -2,14 +2,15 @@
 #define	ColorMapManager_included
 #pragma once
 
-//	Reduces amount of work if the texture was not changed.
-//	Stores used textures in a separate map to avoid removal of
-//	of color map textures from memory.
+//	Keeps color map sources cached and protected from idle eviction.
 
 class ColorMapManager
 {
 public:
 	ColorMapManager();
+	~ColorMapManager();
+	ColorMapManager(const ColorMapManager&) = delete;
+	ColorMapManager& operator=(const ColorMapManager&) = delete;
 
 	void SetTextures(const shared_str& tex0, const shared_str& tex1);
 

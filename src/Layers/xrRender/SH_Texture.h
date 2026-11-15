@@ -10,6 +10,12 @@ class CGIFAnimationPlayer;
 
 class ECORE_API CTexture : public xr_resource_named
 {
+	friend class ColorMapManager;
+	friend class CResourceManager;
+
+	// Accessed under CResourceManager::creationGuard.
+	u32 m_colorMapCacheRefs = 0;
+
 public:
 	//	Since DX10 allows up to 128 unique textures, 
 	//	distance between enum values should be at leas 128
