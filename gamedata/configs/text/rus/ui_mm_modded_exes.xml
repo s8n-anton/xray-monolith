@@ -1431,6 +1431,54 @@
 	<string id="ui_mm_modded_exes_optimizations_unstable_text">
 		<text>Опции ниже нестабильны и приводят к багам и вылетам, включать их не рекомендуется</text>
 	</string>
+	<string id="ui_mm_menu_pip">
+		<text>Картинка в картинке</text>
+	</string>
+	<string id="ui_mm_pip_modded_exes">
+		<text>Картинка в картинке</text>
+	</string>
+	<string id="ui_mm_lst_Eyepiece">
+		<text>Окуляр</text>
+	</string>
+	<string id="ui_mm_lst_Objective">
+		<text>Объектив</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svpscope">
+		<text>Режим PiP</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svpscope_desc">
+		<text>Отрисовывает сцену отдельно для линзы. Режим «Окуляр» размещает камеру у задней линзы, режим «Объектив» — у передней.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_g_zoom_smooth">
+		<text>Скорость изменения кратности</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_g_zoom_smooth_desc">
+		<text>Чем выше значение, тем быстрее меняется кратность. При 0 переключение происходит мгновенно.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_g_zoom_analog">
+		<text>Число шагов регулировки кратности</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_g_zoom_analog_desc">
+		<text>При 0 используются ступени, заданные для прицела. Чем выше значение, тем мельче шаг регулировки.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_render_scale">
+		<text>Масштаб рендера линзы (DLSS)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_render_scale_desc">
+		<text>Масштаб разрешения изображения в линзе. Действует при включённом DLSS для прицела. Применяется после перезапуска рендера.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_dlss">
+		<text>DLSS для прицела (экспериментально)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_dlss_desc">
+		<text>Экспериментальный режим. Реконструкция DLSS для линзы пока не реализована.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__scope_debug">
+		<text>Отладка оптики</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__scope_debug_desc">
+		<text>Показывает в сцене расчётное положение окуляра, объектива и камеры прицела.</text>
+	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_local_exposure">
 		<text>Автоэкспозиция прицела</text>
 	</string>
