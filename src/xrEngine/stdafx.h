@@ -17,6 +17,7 @@
 #endif // #ifdef INGAME_EDITOR
 
 #include "../xrCore/xrCore.h"
+#include "../xrCore/profiler.h"
 #include "../Include/xrAPI/xrAPI.h"
 
 #ifdef _DEBUG
