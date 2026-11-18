@@ -13,8 +13,16 @@ public:
 
 	bool Similar(dx10ConstantBuffer& _in);
 	ID3DBuffer* GetBuffer() { return m_pBuffer; }
+    bool ReadBytes(u32 offset, void* destination, u32 bytes) const
+    {
+        if (offset > m_uiBufferSize || bytes > m_uiBufferSize - offset) return false;
+        memcpy(destination, static_cast<const u8*>(m_pBufferData) + offset, bytes);
+        return true;
+    }
 
 	void Flush();
+    static void ResetStats();
+    static void ProfileStats();
 
 	//	Set copy data into constant buffer
 	//	Plain buffer member
@@ -31,7 +39,10 @@ public:
 	void* AccessDirect(R_constant_load& L, u32 DataSize);
 
 private:
-	Fvector4* Access(u16 offset);
+	void Write(u32 offset, const void* value, u32 size);
+    void WriteMatrix(R_constant* C, R_constant_load& L, u32 element, const Fmatrix& value);
+    struct Stats { u32 typed = 0, skipped = 0, direct = 0, uploads = 0, bytes = 0; };
+    static Stats s_stats;
 
 private:
 	shared_str m_strBufferName;

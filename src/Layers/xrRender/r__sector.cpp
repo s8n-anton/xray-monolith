@@ -113,6 +113,24 @@ CSector::~CSector()
 extern float r_ssaDISCARD;
 extern float r_ssaLOD_A, r_ssaLOD_B;
 
+static bool IsSameFrustum(const CFrustum& left, const CFrustum& right)
+{
+    if (left.p_count != right.p_count)
+        return false;
+
+    for (int i = 0; i < left.p_count; ++i)
+    {
+        const CFrustum::fplane& left_plane = left.planes[i];
+        const CFrustum::fplane& right_plane = right.planes[i];
+        if (left_plane.n.x != right_plane.n.x || left_plane.n.y != right_plane.n.y ||
+            left_plane.n.z != right_plane.n.z || left_plane.d != right_plane.d ||
+            ((left_plane.aabb_overlap_id ^ right_plane.aabb_overlap_id) & CFrustum::fplane::AABB_ONLY))
+            return false;
+    }
+
+    return true;
+}
+
 void CSector::traverse(CFrustum& F, _scissor& R_scissor)
 {
 	// Register traversal process
@@ -123,6 +141,15 @@ void CSector::traverse(CFrustum& F, _scissor& R_scissor)
 		r_frustums.clear();
 		r_scissors.clear();
 	}
+    VERIFY(r_frustums.size() == r_scissors.size());
+    for (size_t i = 0; i < r_frustums.size(); ++i)
+    {
+        const auto& scissor = r_scissors[i];
+        if (scissor.x1 == R_scissor.x1 && scissor.y1 == R_scissor.y1 &&
+            scissor.x2 == R_scissor.x2 && scissor.y2 == R_scissor.y2 && scissor.depth == R_scissor.depth &&
+            IsSameFrustum(r_frustums[i], F))
+            return;
+    }
 	r_frustums.push_back(F);
 	r_scissors.push_back(R_scissor);
 
@@ -258,6 +285,7 @@ void CSector::traverse(CFrustum& F, _scissor& R_scissor)
 		Clip.CreateFromPortal(P, PORTAL->P.n, PortalTraverser.i_vBase, PortalTraverser.i_mXFORM);
 		PORTAL->marker = PortalTraverser.i_marker;
 		PORTAL->bDualRender = FALSE;
+		Clip.AddCameraPlane(F);
 		pSector->traverse(Clip, scissor);
 	}
 }

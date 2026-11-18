@@ -9,7 +9,36 @@
 #include "particlegroup.h"
 #include "FTreeVisual.h"
 
+#if RENDER == R_R4
+#include "../xrRenderPC_R4/Dlss/DlssIntegration.h"
+#endif
+
 using namespace R_dsgraph;
+
+#if RENDER == R_R4
+static bool queue_native_laser(mapSorted_T& queue, float dist, float ssa, IRenderable* object,
+	dxRender_Visual* visual, const Fmatrix& transform, ShaderElement* element)
+{
+	if (!element || !element->flags.bStrictB2F || !dlss::Active())
+		return false;
+
+	for (const auto& pass : element->passes)
+	{
+		const char* name = pass->ps ? pass->ps->cName.c_str() : nullptr;
+		if (!name || strncmp(name, "models_laserbeam", sizeof("models_laserbeam") - 1))
+			continue;
+
+		auto& item = queue.insertInAnyWay(dist)->val;
+		item.ssa = ssa;
+		item.pObject = object;
+		item.pVisual = visual;
+		item.Matrix = transform;
+		item.se = element;
+		return true;
+	}
+	return false;
+}
+#endif
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Scene graph actual insertion and sorting ////////////////////////////////////////////////////////
@@ -49,10 +78,20 @@ void R_dsgraph_structure::r_dsgraph_insert_dynamic(dxRender_Visual* pVisual, Fve
 	float SSA = CalcSSA(distSQ, Center, pVisual);
 	if (SSA <= r_ssaDISCARD) return;
 
+	VERIFY(pVisual->shader._get());
+	ShaderElement* sh = RI.rimp_select_sh_dynamic(pVisual, distSQ);
+#if RENDER == R_R4
+	// Route once before inserting auxiliary distortion or emissive draws.
+	if (phase == CRender::PHASE_NORMAL && sh && pmask[sh->flags.iPriority / 2] && !sh->flags.iScopeLense &&
+		(RI.val_bHUD ? !RI.val_bCamAttached : !RI.val_bInvisible) &&
+		queue_native_laser(RI.val_bHUD ? mapGraHudLasers : mapGraWorldLasers, distSQ, SSA,
+			RI.val_pObject, pVisual, *RI.val_pTransform, sh))
+		return;
+#endif
+
 	// Distortive geometry should be marked and R2 special-cases it
 	// a) Allow to optimize RT order
 	// b) Should be rendered to special distort buffer in another pass
-	VERIFY(pVisual->shader._get());
 	ShaderElement* sh_d = &*pVisual->shader->E[4];
 	if (RImplementation.o.distortion && sh_d && sh_d->flags.bDistort && pmask[sh_d->flags.iPriority / 2])
 	{
@@ -66,7 +105,6 @@ void R_dsgraph_structure::r_dsgraph_insert_dynamic(dxRender_Visual* pVisual, Fve
 	}
 
 	// Select shader
-	ShaderElement* sh = RImplementation.rimp_select_sh_dynamic(pVisual, distSQ);
 	if (0 == sh) return;
 	if (!pmask[sh->flags.iPriority / 2]) return;
 
@@ -344,10 +382,18 @@ void R_dsgraph_structure::r_dsgraph_insert_static(dxRender_Visual* pVisual)
 	float SSA = CalcSSA(distSQ, pVisual->vis.sphere.P, pVisual);
 	if (SSA <= r_ssaDISCARD) return;
 
+	VERIFY(pVisual->shader._get());
+	ShaderElement* sh = RI.rimp_select_sh_static(pVisual, distSQ);
+#if RENDER == R_R4
+	if (phase == CRender::PHASE_NORMAL && sh && pmask[sh->flags.iPriority / 2] && !sh->flags.isWater &&
+		queue_native_laser(mapGraWorldLasers, distSQ, SSA, nullptr, pVisual, Fidentity, sh))
+		return;
+#endif
+
+
 	// Distortive geometry should be marked and R2 special-cases it
 	// a) Allow to optimize RT order
 	// b) Should be rendered to special distort buffer in another pass
-	VERIFY(pVisual->shader._get());
 	ShaderElement* sh_d = &*pVisual->shader->E[4];
 	if (RImplementation.o.distortion && sh_d && sh_d->flags.bDistort && pmask[sh_d->flags.iPriority / 2])
 	{
@@ -360,7 +406,6 @@ void R_dsgraph_structure::r_dsgraph_insert_static(dxRender_Visual* pVisual)
 	}
 
 	// Select shader
-	ShaderElement* sh = RImplementation.rimp_select_sh_static(pVisual, distSQ);
 	if (0 == sh) return;
 	if (!pmask[sh->flags.iPriority / 2]) return;
 
@@ -1247,10 +1292,13 @@ void CRender::add_Static(dxRender_Visual* pVisual, u32 planes)
 			if (ssa > r_ssaLOD_B)
 #endif
 			{
-				// Add all children, perform tests
 				for (IRenderVisual* childRenderable : pV->children)
 				{
-					add_leafs_Static((dxRender_Visual*)childRenderable);
+					auto* child = static_cast<dxRender_Visual*>(childRenderable);
+					if (VIS == fcvPartial)
+						add_Static(child, planes);
+					else
+						add_leafs_Static(child);
 				}
 			}
 		}

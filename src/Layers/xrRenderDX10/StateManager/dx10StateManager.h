@@ -20,6 +20,23 @@ public:
 	void SetRasterizerState(ID3DRasterizerState* pRState);
 	void SetDepthStencilState(ID3DDepthStencilState* pDSState);
 	void SetBlendState(ID3DBlendState* pBlendState);
+#if defined(USE_DX11) && RENDER == R_R4
+    void SetTemporalTarget(bool enabled, bool block_legacy = false, bool write_motion = true)
+    {
+        if (m_temporal_target != enabled || m_temporal_legacy_blocked != block_legacy ||
+            m_temporal_motion_write != write_motion)
+        {
+            m_temporal_target = enabled;
+            m_temporal_legacy_blocked = block_legacy;
+            m_temporal_motion_write = write_motion;
+            m_bBSNeedApply = true;
+        }
+    }
+    bool TemporalHistorySafe();
+    // Colour blending without alpha-to-coverage: motion/reactive are weighted by the draw's alpha.
+    bool TemporalBlended();
+#endif
+
 	void SetStencilRef(UINT uiStencilRef);
 	void SetAlphaRef(UINT uiAlphaRef);
 
@@ -89,6 +106,11 @@ private:
 	bool m_bOverrideScissoring;
 	BOOL m_bOverrideScissoringValue;
 	UINT m_uiSampleMask;
+#if defined(USE_DX11) && RENDER == R_R4
+    bool m_temporal_target = false;
+    bool m_temporal_legacy_blocked = false;
+    bool m_temporal_motion_write = true;
+#endif
 };
 
 extern dx10StateManager StateManager;

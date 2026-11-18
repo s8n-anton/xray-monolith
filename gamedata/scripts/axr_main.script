@@ -316,6 +316,46 @@ end
 --
 -- This function is transactional: callback priorities are only written after
 -- the complete proposed ordering has been validated successfully.
+-- Ready callbacks are ordered by their unique registration index.
+local function callback_ready_push(ready, order, callback)
+	local index = #ready + 1
+	while index > 1 do
+		local parent = math.floor(index / 2)
+		if order[ready[parent]] <= order[callback] then
+			break
+		end
+		ready[index] = ready[parent]
+		index = parent
+	end
+	ready[index] = callback
+end
+
+local function callback_ready_pop(ready, order)
+	local first = ready[1]
+	local count = #ready
+	local last = ready[count]
+	ready[count] = nil
+	count = count - 1
+	if count == 0 then
+		return first
+	end
+
+	local index = 1
+	while index * 2 <= count do
+		local child = index * 2
+		if child < count and order[ready[child + 1]] < order[ready[child]] then
+			child = child + 1
+		end
+		if order[last] <= order[ready[child]] then
+			break
+		end
+		ready[index] = ready[child]
+		index = child
+	end
+	ready[index] = last
+	return first
+end
+
 local function callback_reorder(name)
 	local callbacks = intercepts[name]
 	if not callbacks then
@@ -438,44 +478,34 @@ local function callback_reorder(name)
 	-- are available, preserve their original registration order.
 	for i = 1, #tiers do
 		local tier = tiers[i]
-		local remaining = {}
+		local ready = {}
 		local remaining_count = 0
 
 		for func_or_userdata in pairs(tier_members[tier]) do
-			remaining[func_or_userdata] = true
 			remaining_count = remaining_count + 1
+			if indegree[func_or_userdata] == 0 then
+				callback_ready_push(ready, order, func_or_userdata)
+			end
 		end
 
-		while remaining_count > 0 do
-			local selected = nil
-			local selected_order = nil
-
-			for func_or_userdata, exists in pairs(remaining) do
-				if exists and indegree[func_or_userdata] == 0 then
-					local registration_order = order[func_or_userdata] or 0
-					if not selected or registration_order < selected_order then
-						selected = func_or_userdata
-						selected_order = registration_order
-					end
-				end
-			end
-
-			if not selected then
-				return false, string.format(
-					"dependency cycle detected in callback %s (%s tier)",
-					name, callback_priority_name(tier)
-				)
-			end
-
+		while #ready > 0 do
+			local selected = callback_ready_pop(ready, order)
 			proposed_order[#proposed_order + 1] = selected
-			remaining[selected] = nil
 			remaining_count = remaining_count - 1
 
 			for target in pairs(edges[selected]) do
-				if remaining[target] then
-					indegree[target] = indegree[target] - 1
+				indegree[target] = indegree[target] - 1
+				if indegree[target] == 0 then
+					callback_ready_push(ready, order, target)
 				end
 			end
+		end
+
+		if remaining_count > 0 then
+			return false, string.format(
+				"dependency cycle detected in callback %s (%s tier)",
+				name, callback_priority_name(tier)
+			)
 		end
 	end
 

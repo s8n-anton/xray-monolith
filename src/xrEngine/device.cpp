@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "FramePacer.h"
 #include "../xrCDB/frustum.h"
 #include "xr_ioconsole.h"
 #include "xr_input.h"
@@ -55,9 +56,6 @@ extern bool use_discord;
 extern Fvector4 ps_ssfx_grass_interactive;
 
 #ifdef ECO_RENDER
-std::chrono::high_resolution_clock::time_point tlastf = std::chrono::high_resolution_clock::now(), tcurrentf = std::
-	                                               chrono::high_resolution_clock::now();
-std::chrono::duration<float> time_span;
 ENGINE_API float refresh_rate = 0;
 #endif // ECO_RENDER
 
@@ -368,6 +366,45 @@ float GetMonitorRefresh()
 }
 
 extern int ps_framelimiter;
+
+namespace
+{
+FramePacerClock presentation_clock;
+FramePacerWait presentation_wait;
+}
+
+namespace frame_pacing
+{
+void BeforePresent()
+{
+#ifdef ECO_RENDER
+    const auto frequency = CPU::qpc_freq;
+    if (!frequency) return;
+
+    const bool paused = Device.Paused();
+    const bool menu = IsMainMenuActive();
+    if ((menu || paused) && refresh_rate <= 0.f)
+        refresh_rate = GetMonitorRefresh();
+    const unsigned display_rate = refresh_rate > 0.f ? unsigned(1.f / refresh_rate + .5f) : 60;
+    const unsigned rate = FramePacerClock::EffectiveRate(ps_framelimiter, menu || paused, display_rate);
+    const unsigned context = (menu ? 1u : 0u) | (paused ? 2u : 0u);
+
+    // A cap change or return from inactivity starts a fresh cadence at this frame.
+    if (presentation_clock.Configure(CPU::QPC(), frequency, rate, context) || !rate)
+        return;
+
+    PROF_EVENT("FramePacer.Wait");
+    presentation_wait.Until(presentation_clock.Deadline(), frequency);
+    presentation_clock.Presented(CPU::QPC());
+#endif
+}
+
+void AfterPresent(bool accepted)
+{
+    if (!accepted) presentation_clock.Reset();
+}
+}
+
 extern u32 g_screenmode;
 
 CTimer FreezeTimer;
@@ -503,30 +540,6 @@ void CRenderDevice::on_idle()
 	mt_csEnter.Leave();
 	STOP_PROFILE;
 
-#ifdef ECO_RENDER // ECO_RENDER START
-	if (Device.Paused() || IsMainMenuActive() || ps_framelimiter)
-	{
-		PROF_EVENT("Eco Render");
-
-		if (refresh_rate == 0)
-			refresh_rate = GetMonitorRefresh();
-
-		float rr;
-
-		if (ps_framelimiter)
-			rr = 1.f / ps_framelimiter;
-		else
-			rr = refresh_rate;
-
-		time_span = std::chrono::duration_cast<std::chrono::duration<float>>(tcurrentf - tlastf);
-		while (time_span.count() < rr)
-		{
-			tcurrentf = std::chrono::high_resolution_clock::now();
-			time_span = std::chrono::duration_cast<std::chrono::duration<float>>(tcurrentf - tlastf);
-		}
-		tlastf = std::chrono::high_resolution_clock::now();
-	}
-#endif // ECO_RENDER END
 
 #ifndef DEDICATED_SERVER
 	Statistic->RenderTOTAL_Real.FrameStart();

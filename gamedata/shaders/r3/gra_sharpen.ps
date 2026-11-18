@@ -1,0 +1,10 @@
+Texture2D<float4> gra_image;
+SamplerState gra_sampler;
+cbuffer GRA_Encode : register(b0) { float4 gra_encode; };
+cbuffer GRA_Sharpening : register(b1) { float4 gra_sharpening; };
+#include "gra_cas.h"
+
+float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
+{
+    return GraCas(uv);
+}

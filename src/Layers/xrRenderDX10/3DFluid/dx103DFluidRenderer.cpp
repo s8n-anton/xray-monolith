@@ -525,6 +525,7 @@ void dx103DFluidRenderer::ComputeEdgeTexture(const dx103DFluidData &FluidData)
 {
 	CRenderTarget* pTarget = RImplementation.Target;
     pTarget->u_setrt(RT[RRT_RayDataTexSmall], nullptr, nullptr, nullptr); // LDR RT
+	RImplementation.rmNormal();
 	RCache.set_Element(m_RendererTechnique[RS_QuadDownSampleRayDataTexture]);
 
 	// First setup viewport to match the size of the destination low-res texture
@@ -537,6 +538,7 @@ void dx103DFluidRenderer::ComputeEdgeTexture(const dx103DFluidData &FluidData)
 
 	// Create an edge texture, performing edge detection on 'rayDataTexSmall'
 	pTarget->u_setrt(RT[RRT_EdgeTex], nullptr, nullptr, nullptr); // LDR RT
+	RImplementation.rmNormal();
 
 	RCache.set_Element(m_RendererTechnique[RS_QuadEdgeDetect]);
     PrepareCBuffer(FluidData, m_iRenderTextureWidth, m_iRenderTextureHeight);

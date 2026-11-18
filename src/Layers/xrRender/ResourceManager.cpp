@@ -376,26 +376,54 @@ void CResourceManager::Delete(const Shader* S)
 	Msg("! ERROR: Failed to find complete shader");
 }
 
+xr_vector<ref_texture> CResourceManager::SnapshotReferencedTextures()
+{
+    xr_vector<ref_texture> textures;
+    xrCriticalSectionGuard guard(creationGuard);
+    textures.reserve(m_textures.size());
+    for (const auto& entry : m_textures)
+    {
+        CTexture* texture = entry.second;
+        if (!texture) continue;
+        // A zero count may mean destruction is waiting to remove the map entry.
+        auto& count = texture->dwReference;
+        u32 references = count.load(std::memory_order_relaxed);
+        while (references && references != u32(-1))
+        {
+            if (count.compare_exchange_weak(references, references + 1, std::memory_order_relaxed))
+            {
+                textures.push_back(ref_texture(texture, false));
+                break;
+            }
+        }
+    }
+    return textures;
+}
+
 void CResourceManager::DeferredUpload()
 {
-	if (!RDEVICE.b_is_Ready) return;
+    if (!RDEVICE.b_is_Ready) return;
 
-	Msg("CResourceManager::DeferredUpload -> START, size = %d", m_textures.size());
-
-	CTimer timer;
-	timer.Start();
-
-	tbb::parallel_for_each(m_textures, [&](auto m_tex) { m_tex.second->Load(); });
-
-	Msg("texture loading time: %d", timer.GetElapsed_ms());
+    CTimer timer;
+    timer.Start();
+    auto textures = SnapshotReferencedTextures();
+    Msg("CResourceManager::DeferredUpload -> START, size = %u", u32(textures.size()));
+    tbb::parallel_for_each(textures.begin(), textures.end(), [](const ref_texture& texture)
+    {
+        texture->Load();
+    });
+    Msg("texture loading time: %d", timer.GetElapsed_ms());
 }
 
 void CResourceManager::DeferredUnload()
 {
-	if (!RDEVICE.b_is_Ready)
-		return;
+    if (!RDEVICE.b_is_Ready) return;
 
-	tbb::parallel_for_each(m_textures, [&](auto m_tex) { m_tex.second->Unload(); });
+    auto textures = SnapshotReferencedTextures();
+    tbb::parallel_for_each(textures.begin(), textures.end(), [](const ref_texture& texture)
+    {
+        texture->Unload();
+    });
 }
 
 #ifdef _EDITOR

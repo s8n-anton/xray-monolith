@@ -1117,24 +1117,20 @@ void CRender::render_sun_cascades()
 	if (b_need_to_render_sunshafts)
 		m_sun_cascades[m_sun_cascades.size() - 1].reset_chain = true;
 
-	for (u32 i = 0; i < m_sun_cascades.size(); ++i)
-		render_sun_cascade(i);
+    Fmatrix full, inverse;
+    full.mul(Device.mProject, Device.mView);
+    D3DXMatrixInverse(reinterpret_cast<D3DXMATRIX*>(&inverse), nullptr, reinterpret_cast<D3DXMATRIX*>(&full));
+    for (u32 i = 0; i < m_sun_cascades.size(); ++i)
+        render_sun_cascade(i, inverse);
 
 	if (b_need_to_render_sunshafts)
 		m_sun_cascades[m_sun_cascades.size() - 1].reset_chain = last_cascade_chain_mode;
 }
 
-void CRender::render_sun_cascade(u32 cascade_ind)
+void CRender::render_sun_cascade(u32 cascade_ind, const Fmatrix& inverse)
 {
 	light* fuckingsun = (light*)Lights.sun_adapted._get();
 
-	// calculate view-frustum bounds in world space
-	Fmatrix ex_project, ex_full, ex_full_inverse;
-	{
-		ex_project = Device.mProject;
-		ex_full.mul(ex_project, Device.mView);
-		D3DXMatrixInverse((D3DXMATRIX*)&ex_full_inverse, 0, (D3DXMATRIX*)&ex_full);
-	}
 
 	// Compute volume(s) - something like a frustum for infinite directional light
 	// Also compute virtual light position and sector it is inside
@@ -1146,7 +1142,7 @@ void CRender::render_sun_cascade(u32 cascade_ind)
 	{
 		FPU::m64r();
 		// Lets begin from base frustum
-		Fmatrix fullxform_inv = ex_full_inverse;
+		Fmatrix fullxform_inv = inverse;
 #ifdef	_DEBUG
         typedef		DumbConvexVolume<true>	t_volume;
 #else

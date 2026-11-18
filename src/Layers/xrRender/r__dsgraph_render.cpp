@@ -38,6 +38,9 @@ void __fastcall mapNormal_Render(mapNormalItems& N)
 #ifdef USE_DX11
 		RCache.LOD.set_LOD(LOD);
 #endif
+#if defined(USE_DX11) && RENDER == R_R4
+        gra_temporal::SetIdentity(Ni.pVisual, nullptr);
+#endif
 		Ni.pVisual->Render(LOD);
 	}
 }
@@ -64,6 +67,9 @@ void __fastcall mapMatrix_Render(mapMatrixItems& N)
 #ifdef USE_DX11
 		RCache.LOD.set_LOD(LOD);
 #endif
+#if defined(USE_DX11) && RENDER == R_R4
+        gra_temporal::SetIdentity(Ni.pVisual, Ni.pObject);
+#endif
 		Ni.pVisual->Render(LOD);
 	}
 	N.clear();
@@ -79,6 +85,9 @@ void __fastcall sorted_L1(mapSorted_Node* N)
 	RCache.set_xform_world(N->val.Matrix);
 	RImplementation.apply_object(N->val.pObject);
 	RImplementation.apply_lmaterial();
+#if defined(USE_DX11) && RENDER == R_R4
+    gra_temporal::SetIdentity(V, N->val.pObject);
+#endif
 	V->Render(calcLOD(N->key, V->vis.sphere.R));
 }
 
@@ -755,6 +764,26 @@ void R_dsgraph_structure::r_dsgraph_render_sorted()
 	Device.mFullTransform = FTold;
 	RCache.set_xform_project(Device.mProject);
 }
+
+#if RENDER == R_R4
+void R_dsgraph_structure::r_dsgraph_render_native_lasers()
+{
+	mapGraWorldLasers.traverseRL(sorted_L1);
+	mapGraWorldLasers.clear();
+	if (!mapGraHudLasers.size())
+		return;
+
+	const Fmatrix oldTransform = Device.mFullTransform;
+	Device.mFullTransform = Device.mFullTransformHud;
+	RCache.set_xform_project(Device.mProjectHud);
+	rmNear();
+	mapGraHudLasers.traverseRL(sorted_L1);
+	mapGraHudLasers.clear();
+	rmNormal();
+	Device.mFullTransform = oldTransform;
+	RCache.set_xform_project(Device.mProject);
+}
+#endif
 
 #if defined(USE_DX11)
 //////////////////////////////////////////////////////////////////////////

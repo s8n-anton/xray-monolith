@@ -210,6 +210,9 @@
     <ClInclude Include="Render.h">
       <Filter>Interfaces\Render</Filter>
     </ClInclude>
+    <ClInclude Include="RendererError.h">
+      <Filter>Interfaces\Render</Filter>
+    </ClInclude>
     <ClInclude Include="ICollidable.h">
       <Filter>Interfaces\Collidable</Filter>
     </ClInclude>
@@ -409,6 +412,9 @@
       <Filter>Engine\text_editor\edit_actions</Filter>
     </ClInclude>
     <ClInclude Include="device.h">
+      <Filter>RenderRef\Execution &amp; 3D\Device</Filter>
+    </ClInclude>
+    <ClInclude Include="FramePacer.h">
       <Filter>RenderRef\Execution &amp; 3D\Device</Filter>
     </ClInclude>
     <ClInclude Include="MonitorList.h">
@@ -723,6 +729,9 @@
       <Filter>Engine\text_editor\edit_actions</Filter>
     </ClCompile>
     <ClCompile Include="device.cpp">
+      <Filter>RenderRef\Execution &amp; 3D\Device</Filter>
+    </ClCompile>
+    <ClCompile Include="FramePacer.cpp">
       <Filter>RenderRef\Execution &amp; 3D\Device</Filter>
     </ClCompile>
     <ClCompile Include="MonitorList.cpp">

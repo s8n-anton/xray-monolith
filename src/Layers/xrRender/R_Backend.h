@@ -22,6 +22,9 @@
 #endif
 
 #include "fvf.h"
+#if defined(USE_DX11) && RENDER == R_R4
+#include "../xrRenderPC_R4/Dlss/TemporalShaders.h"
+#endif
 
 const u32 CULL_CCW = D3DCULL_CCW;
 const u32 CULL_CW = D3DCULL_CW;
@@ -142,7 +145,11 @@ public:
 #endif
 private:
 	// Render-targets
+#if defined(USE_DX11) && RENDER == R_R4
+    ID3DRenderTargetView* pRT[5];
+#else
 	ID3DRenderTargetView* pRT[4];
+#endif
 	ID3DDepthStencilView* pZB;
 
 	// Vertices/Indices/etc
@@ -222,6 +229,15 @@ private:
 
 	void Invalidate();
 public:
+#if defined(USE_DX11) && RENDER == R_R4
+    friend bool gra_temporal::Bind(CBackend&, unsigned, unsigned, unsigned, bool);
+    friend void gra_temporal::Restore(CBackend&);
+    friend void gra_temporal::SetMatrix(CBackend&, R_constant*, const Fmatrix&);
+    ID3D11VertexShader* temporal_bound_vertex = nullptr;
+    ID3D11PixelShader* temporal_bound_pixel = nullptr;
+    void InvalidateAfterCommandList() { Invalidate(); }
+#endif
+
 	struct _stats
 	{
 		u32 polys;
@@ -390,7 +406,15 @@ public:
 	}
 
 	// constants - direct (fast)
+#if defined(USE_DX11) && RENDER == R_R4
+    ICF void set_c(R_constant* C, const Fmatrix& A) { if (C) gra_temporal::SetMatrix(*this, C, A); }
+    ICF void set_c_unjittered(LPCSTR name, const Fmatrix& value)
+    {
+        if (ctable) if (auto* constant = ctable->get(name)) constants.set(constant, value);
+    }
+#else
 	ICF void set_c(R_constant* C, const Fmatrix& A) { if (C) constants.set(C, A); }
+#endif
 	ICF void set_c(R_constant* C, const Fvector4& A) { if (C) constants.set(C, A); }
 	ICF void set_c(R_constant* C, float x, float y, float z, float w) { if (C) constants.set(C, x, y, z, w); }
 	ICF void set_ca(R_constant* C, u32 e, const Fmatrix& A) { if (C) constants.seta(C, e, A); }

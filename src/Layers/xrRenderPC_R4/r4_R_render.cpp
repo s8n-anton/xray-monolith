@@ -148,7 +148,7 @@ void CRender::render_main(Fmatrix& m_ViewProjection, bool _fportals)
 		if (g_pGameLevel && (phase == PHASE_NORMAL))
 		{
 			g_hud->Render_Last(); // HUD
-			if (g_hud->RenderActiveItemUIQuery())
+			if (!dlss::TemporalScene() && g_hud->RenderActiveItemUIQuery())
 				r_dsgraph_render_hud_ui();
 			if (g_hud->RenderCamAttachedUIQuery())
 				r_dsgraph_render_cam_ui();
@@ -160,7 +160,7 @@ void CRender::render_main(Fmatrix& m_ViewProjection, bool _fportals)
 		if (g_pGameLevel && (phase == PHASE_NORMAL))
 		{
 			g_hud->Render_Last(); // HUD
-			if (g_hud->RenderActiveItemUIQuery())
+			if (!dlss::TemporalScene() && g_hud->RenderActiveItemUIQuery())
 				r_dsgraph_render_hud_ui();
 			if (g_hud->RenderCamAttachedUIQuery())
 				r_dsgraph_render_cam_ui();
@@ -222,6 +222,9 @@ extern u32 g_r;
 
 void CRender::Render()
 {
+    dlss::EndScene();
+	mapGraWorldLasers.clear();
+	mapGraHudLasers.clear();
 	PIX_EVENT(CRender_Render);
 
 	VERIFY(0 == mapDistort.size() + mapHUDDistort.size());
@@ -241,7 +244,8 @@ void CRender::Render()
 	if (!(g_pGameLevel && g_hud)
 		|| bMenu)
 	{
-		Target->u_setrt(Device.dwWidth, Device.dwHeight, HW.pBaseRT,NULL,NULL, HW.pBaseZB);
+		dlss::EndScene(true);
+		Target->u_setrt(RenderScreenWidth(), RenderScreenHeight(), HW.pBaseRT,NULL,NULL, dlss::SceneDepth());
 		return;
 	}
 
@@ -253,6 +257,7 @@ void CRender::Render()
 
 	//.	VERIFY					(g_pGameLevel && g_pGameLevel->pHUD);
 
+	dlss::BeginScene();
 	// Configure
 	RImplementation.o.distortion = FALSE; // disable distorion
 	Fcolor sun_color = ((light*)Lights.sun_adapted._get())->color;
@@ -261,7 +266,7 @@ void CRender::Render()
 	// Msg						("sstatic: %s, sun: %s",o.sunstatic?;"true":"false", bSUN?"true":"false");
 
 	// HOM
-	ViewBase.CreateFromMatrix(Device.mFullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
+	ViewBase.CreateFromCamera(Device.mFullTransform);
 	View = 0;
 	if (!ps_r2_ls_flags.test(R2FLAG_EXP_MT_CALC))
 	{
@@ -351,7 +356,7 @@ void CRender::Render()
 
 	if (RImplementation.o.ssfx_motionvectors)
 	{
-		Target->u_setrt(Device.dwWidth, Device.dwHeight, 0, 0, Target->rt_ssfx_motion_vectors->pRT, 0);
+		Target->u_setrt(RenderScreenWidth(), RenderScreenHeight(), 0, 0, Target->rt_ssfx_motion_vectors->pRT, 0);
 
 		FLOAT ColorRGBA[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		HW.pContext->ClearRenderTargetView(Target->rt_ssfx_motion_vectors->pRT, ColorRGBA);
@@ -367,7 +372,7 @@ void CRender::Render()
 
 	if (ps_r2_ls_flags.test(R2FLAG_TERRAIN_PREPASS))
 	{
-		Target->u_setrt(Device.dwWidth, Device.dwHeight, NULL, NULL, NULL, !RImplementation.o.dx10_msaa ? HW.pBaseZB : Target->rt_MSAADepth->pZRT);
+		Target->u_setrt(RenderScreenWidth(), RenderScreenHeight(), NULL, NULL, NULL, !RImplementation.o.dx10_msaa ? dlss::SceneDepth() : Target->rt_MSAADepth->pZRT);
 		r_dsgraph_render_landscape(0, false);
 	}
 
@@ -612,7 +617,9 @@ void CRender::Render()
 		//RCache.set_Stencil				(TRUE,D3DCMP_ALWAYS,0x00,0xff,0xff,D3DSTENCILOP_KEEP,D3DSTENCILOP_REPLACE,D3DSTENCILOP_KEEP);
 		RCache.set_CullMode(CULL_CCW);
 		RCache.set_ColorWriteEnable();
+		gra_temporal::SetSceneGeometry(true);
 		RImplementation.r_dsgraph_render_emissive(RImplementation.o.ssfx_bloom ? false : true);
+		gra_temporal::SetSceneGeometry(false);
 	}
 
 	if (RImplementation.o.ssfx_bloom)
@@ -621,7 +628,9 @@ void CRender::Render()
 		FLOAT ColorRGBA[4] = { 0,0,0,0 };
 		HW.pContext->ClearRenderTargetView(Target->rt_ssfx_bloom_emissive->pRT, ColorRGBA);
 		Target->u_setrt(Target->rt_ssfx_bloom_emissive, NULL, NULL, !RImplementation.o.dx10_msaa ? HW.pBaseZB : Target->rt_MSAADepth->pZRT);
+		gra_temporal::SetSceneGeometry(true);
 		RImplementation.r_dsgraph_render_emissive(true, true);
+		gra_temporal::SetSceneGeometry(false);
 	}
 
 	// Lighting, non dependant on OCCQ

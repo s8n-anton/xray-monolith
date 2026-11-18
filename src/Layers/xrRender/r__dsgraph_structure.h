@@ -46,6 +46,10 @@ public:
 	R_dsgraph::mapSorted_T mapDistort;
 	R_dsgraph::mapHUD_T mapHUDSorted;
 	R_dsgraph::mapHUD_T mapCamAttachedSorted;
+#if RENDER == R_R4
+	R_dsgraph::mapSorted_T mapGraWorldLasers;
+	R_dsgraph::mapSorted_T mapGraHudLasers;
+#endif
 #if defined(USE_DX11)
 	R_dsgraph::mapScopeHUD_T mapScopeHUD;	//  Redotix99: for 3D Shader Based Scopes
 	R_dsgraph::mapScopeHUD_T mapScopeHUDSorted;
@@ -216,6 +220,9 @@ public:
 	void r_dsgraph_render_cam_ui();
 	void r_dsgraph_render_lods(bool _setup_zb, bool _clear);
 	void r_dsgraph_render_sorted();
+#if RENDER == R_R4
+	void r_dsgraph_render_native_lasers();
+#endif
 #if defined(USE_DX11)
 	void r_dsgraph_render_ScopeSorted(); // Redotix99: for 3D Shader Based Scopes
 #endif

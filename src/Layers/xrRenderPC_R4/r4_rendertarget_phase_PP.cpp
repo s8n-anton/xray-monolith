@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "../../xrEngine/CustomHUD.h"
 #include "../../xrEngine/UnderFirePostprocess.h"
 #include "r4_rendertarget.h"
 
@@ -112,15 +113,183 @@ struct TL_2c3uv
 	}
 };
 
+ref_rt& CRenderTarget::PostprocessColor()
+{
+	return dlss::Configured() ? rt_dlss_post_color : (RImplementation.o.dx10_msaa ? rt_Generic : rt_Color);
+}
+
+ref_rt& CRenderTarget::PostprocessSource()
+{
+	return dlss::Configured() ? rt_dlss_post_source : rt_Generic_0;
+}
+
+void CRenderTarget::DrawNativeScreenQuad(ref_selement& element, float width, float height)
+{
+    u32 offset;
+    auto* vertices = static_cast<FVF::TL*>(RCache.Vertex.Lock(4, g_combine->vb_stride, offset));
+    const u32 color = color_rgba(0, 0, 0, 255);
+    vertices[0].set(0, height, EPS_S, 1, color, 0, 1);
+    vertices[1].set(0, 0, EPS_S, 1, color, 0, 0);
+    vertices[2].set(width, height, EPS_S, 1, color, 1, 1);
+    vertices[3].set(width, 0, EPS_S, 1, color, 1, 0);
+    RCache.Vertex.Unlock(4, g_combine->vb_stride);
+    RCache.set_Element(element);
+    RCache.set_Geometry(g_combine);
+    RCache.Render(D3DPT_TRIANGLELIST, offset, 0, 4, 0, 2);
+}
+
+void CRenderTarget::PrepareBlurMotion()
+{
+    if (!dlss::Configured()) return;
+    PROF_EVENT("Render.Upscaler.MotionBlurInput");
+    gra_temporal::Restore(RCache);
+    u_setrt(rt_gra_blur_vectors, nullptr, nullptr, nullptr);
+    RCache.set_Element(s_gra_blur_vectors->E[2]);
+    const auto current = dlss::RasterJitter(), previous = dlss::PreviousRasterJitter();
+    RCache.set_c("gra_blur_jitter", dlss::TemporalScene() ? (current.x - previous.x) / dlss::RenderWidth() : 0,
+        dlss::TemporalScene() ? (current.y - previous.y) / dlss::RenderHeight() : 0, 0, 0);
+    RCache.set_CullMode(CULL_NONE);
+    RCache.set_Stencil(FALSE);
+    RCache.set_ColorWriteEnable();
+    DrawNativeScreenQuad(s_gra_blur_vectors->E[2], float(dlss::RenderWidth()), float(dlss::RenderHeight()));
+}
+
+void CRenderTarget::PrepareFsrColor(ref_rt& destination)
+{
+    if (!dlss::UsesFsr()) return;
+    PROF_EVENT("Render.Upscaler.LinearColor");
+    gra_temporal::Restore(RCache);
+    u_setrt(destination, nullptr, nullptr, nullptr);
+    RCache.set_Element(s_dlss_copy->E[3]);
+    RCache.set_c("gra_gamma", ps_r2_img_gamma, 0, 0, 0);
+    RCache.set_CullMode(CULL_NONE);
+    RCache.set_Stencil(FALSE);
+    RCache.set_ColorWriteEnable();
+    DrawNativeScreenQuad(s_dlss_copy->E[3], float(dlss::RenderWidth()), float(dlss::RenderHeight()));
+}
+
+void CRenderTarget::phase_dlss_postprocess()
+{
+    if (!dlss::Configured())
+    {
+        dlss::EndScene();
+        return;
+    }
+    PROF_EVENT("Render.Upscaler.ResolveAndOverlays");
+	const auto sceneJitter = dlss::RasterJitter();
+    ID3D11Texture2D* color = rt_Color->pSurface;
+    if (dlss::Active() && dlss::LinearColor())
+    {
+        PrepareFsrColor(rt_gra_linear_color);
+        color = rt_gra_linear_color->pSurface;
+    }
+    if (dlss::Active())
+    {
+        gra_temporal::ProfileFrame();
+        PROF_EVENT("Render.Upscaler.ResolveMotion");
+        gra_temporal::Restore(RCache);
+        u_setrt(rt_gra_motion_resolved, rt_gra_reactive, nullptr, nullptr);
+        RCache.set_Element(s_gra_motion_resolve->E[0]);
+        Fmatrix reprojection, skyReprojection;
+        gra_temporal::Reprojection(reprojection, false, true);
+        gra_temporal::Reprojection(skyReprojection, true, true);
+        RCache.set_c("gra_reproject", reprojection);
+        RCache.set_c("gra_reproject_sky", skyReprojection);
+        const auto previousJitter = dlss::PreviousRasterJitter();
+        RCache.set_c("gra_resolve_jitter", (sceneJitter.x - previousJitter.x) / dlss::RenderWidth(),
+            (sceneJitter.y - previousJitter.y) / dlss::RenderHeight(), 0, 0);
+        RCache.set_CullMode(CULL_NONE);
+        RCache.set_Stencil(FALSE);
+        RCache.set_ColorWriteEnable();
+        DrawNativeScreenQuad(s_gra_motion_resolve->E[0], float(dlss::RenderWidth()), float(dlss::RenderHeight()));
+        // r_upscaler_motion 0 is a diagnostic: reconstruct with zero motion vectors and no reactive mask.
+        if (!ps_r_upscaler_motion)
+        {
+            const float zero[4]{};
+            HW.pContext->ClearRenderTargetView(rt_gra_motion_resolved->pRT, zero);
+            HW.pContext->ClearRenderTargetView(rt_gra_reactive->pRT, zero);
+        }
+    }
+	const bool dlssOutput = dlss::Evaluate(color, rt_gra_motion_resolved->pSurface, rt_gra_reactive->pSurface);
+	dlss::EndScene();
+	if (!dlss::Configured()) return;
+
+	// Separate display-resolution overlay buffers. Never feed screen-locked
+	// distortion, NV noise or fake scopes back into the scene's DLSS history.
+	u_setrt(rt_dlss_post_source, nullptr, nullptr, nullptr);
+	RImplementation.rmNormal();
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+	RCache.set_ColorWriteEnable();
+	u32 offset;
+	const float w = float(Device.dwWidth), h = float(Device.dwHeight);
+	FVF::TL* vertices = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, offset);
+	vertices[0].set(0, h, EPS_S, 1, 0xffffffff, 0, 1);
+	vertices[1].set(0, 0, EPS_S, 1, 0xffffffff, 0, 0);
+	vertices[2].set(w, h, EPS_S, 1, 0xffffffff, 1, 1);
+	vertices[3].set(w, 0, EPS_S, 1, 0xffffffff, 1, 0);
+	RCache.Vertex.Unlock(4, g_combine->vb_stride);
+	// Fuse optional CAS into the existing resolve draw: no extra target or copy.
+	// Zero retains the original copy shader; fallback/scope frames are unsharpened.
+	const bool sharpen = dlssOutput && !dlss::UsesFsr() && ps_r_dlss_sharpness > 0.0f;
+	RCache.set_Element(s_dlss_copy->E[dlssOutput ? (sharpen ? 2 : 0) : 1]);
+	if (sharpen) RCache.set_c("gra_sharpening", ps_r_dlss_sharpness, 0.f, 0.f, 0.f);
+    RCache.set_c("gra_encode", dlssOutput && dlss::LinearColor() ? 1.0f / ps_r2_img_gamma : 1.0f, 0, 0, 0);
+	RCache.set_Geometry(g_combine);
+	RCache.Render(D3DPT_TRIANGLELIST, offset, 0, 4, 0, 2);
+
+    // Existing NVG/heat/scope shaders see native-sized inputs, including shaders
+    // that use integer depth loads rather than normalized texture coordinates.
+    u_setrt(rt_gra_post_position, rt_gra_post_heat, nullptr, HW.pBaseZB);
+    RCache.set_Element(s_gra_post_inputs->E[1]);
+    RCache.set_c("gra_post_scale", float(dlss::RenderWidth()) / w, float(dlss::RenderHeight()) / h,
+        sceneJitter.x, sceneJitter.y);
+    RCache.set_ZFunc(D3DCMP_ALWAYS);
+    RCache.set_ColorWriteEnable();
+    RCache.Render(D3DPT_TRIANGLELIST, offset, 0, 4, 0, 2);
+    gra_temporal::DisplayInputs(rt_Position->pTexture._get(), rt_gra_post_position->pTexture->get_SRView(),
+        rt_Heat->pTexture._get(), rt_gra_post_heat->pTexture->get_SRView());
+    RCache.InvalidateAfterCommandList();
+    u_setrt(rt_dlss_post_source, nullptr, nullptr, HW.pBaseZB);
+
+	if (RImplementation.mapGraWorldLasers.size() || RImplementation.mapGraHudLasers.size())
+	{
+		RCache.set_CullMode(CULL_CCW);
+		RCache.set_Stencil(FALSE);
+		RCache.set_ColorWriteEnable();
+		RImplementation.r_dsgraph_render_native_lasers();
+	}
+
+	// Only defer direct UI draws when wearable surfaces were found in this view.
+	// A normal weapon/device must not trigger an additional native depth pass.
+	if (g_hud && g_hud->RenderActiveItemUIQuery())
+		RImplementation.r_dsgraph_render_hud_ui();
+
+	if (ps_r2_mask_control.x > 0)
+	{
+		phase_gasmask_dudv();
+		if (ps_r2_drops_control.x > 0) phase_gasmask_drops();
+	}
+	if (ps_r2_nightvision > 0) phase_nightvision();
+	if (ps_r2_heatvision > 0) phase_heatvision();
+	if (scope_fake_enabled) phase_fakescope();
+}
+
 void CRenderTarget::phase_pp()
 {
+	phase_dlss_postprocess();
 	// combination/postprocess
 	u_setrt(Device.dwWidth, Device.dwHeight, HW.pBaseRT,NULL,NULL, HW.pBaseZB);
+	RImplementation.rmNormal();
 	//	Element 0 for for normal post-process
 	//	Element 4 for color map post-process
 	bool bCMap = u_need_CM();
 	//RCache.set_Element	(s_postprocess->E[bCMap ? 4 : 0]);
-	if (!RImplementation.o.dx10_msaa)
+	if (dlss::Configured())
+	{
+		RCache.set_Element(s_dlss_postprocess->E[bCMap ? 4 : 0]);
+	}
+	else if (!RImplementation.o.dx10_msaa)
 	{
 		//		RCache.set_Shader	(s_postprocess	);
 		RCache.set_Element(s_postprocess->E[bCMap ? 4 : 0]);
