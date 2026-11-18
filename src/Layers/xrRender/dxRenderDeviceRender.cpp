@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "../../xrEngine/FramePacer.h"
 #include "dxRenderDeviceRender.h"
 
 #include "ResourceManager.h"
@@ -482,13 +483,17 @@ void dxRenderDeviceRender::End()
 # endif
 
 	if (!Device.m_SecondViewport.IsSVPFrame() && !Device.m_SecondViewport.isCamReady) {
-		HW.m_pSwapChain->Present(present_interval, present_flags);
+		frame_pacing::BeforePresent();
+		frame_pacing::AfterPresent(HW.m_pSwapChain->Present(present_interval, present_flags) == S_OK);
 	}
 #else //!USE_DX10 || USE_DX11
 	CHK_DX(HW.pDevice->EndScene());
 
 	if (!Device.m_SecondViewport.IsSVPFrame() && !Device.m_SecondViewport.isCamReady)
-		HW.pDevice->Present(NULL, NULL, NULL, NULL);
+	{
+		frame_pacing::BeforePresent();
+		frame_pacing::AfterPresent(HW.pDevice->Present(NULL, NULL, NULL, NULL) == D3D_OK);
+	}
 #endif //-USE_DX10
 	//HRESULT _hr		= HW.pDevice->Present( NULL, NULL, NULL, NULL );
 	//if				(D3DERR_DEVICELOST==_hr)	return;			// we will handle this later

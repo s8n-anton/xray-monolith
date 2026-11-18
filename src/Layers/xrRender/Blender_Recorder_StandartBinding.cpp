@@ -7,6 +7,7 @@
 #pragma warning(pop)
 
 #include "ResourceManager.h"
+#include "RenderDimensions.h"
 #include "blenders\Blender_Recorder.h"
 #include "blenders\Blender.h"
 
@@ -27,6 +28,17 @@ BIND_DECLARE(p);
 BIND_DECLARE(wv);
 BIND_DECLARE(vp);
 BIND_DECLARE(wvp);
+#if defined(USE_DX11) && RENDER == R_R4
+bool IsNativeParticleMatrix(R_constant* constant, bool vp)
+{
+    return constant && constant->handler == (vp ? static_cast<R_constant_setup*>(&binder_vp) : &binder_wvp);
+}
+
+bool IsNativeShadowMatrix(R_constant* constant)
+{
+    return constant && constant->handler == &binder_wvp && constant->name == "m_WVP";
+}
+#endif
 
 BIND_DECLARE(v_prev);
 BIND_DECLARE(p_prev);
@@ -46,6 +58,19 @@ DECLARE_TREE_BIND(wind);
 DECLARE_TREE_BIND(c_scale);
 DECLARE_TREE_BIND(c_bias);
 DECLARE_TREE_BIND(c_sun);
+#if defined(USE_DX11) && RENDER == R_R4
+bool NativeShadowHandlers(const R_constant_table* table)
+{
+    if (!table) return true;
+    R_constant_setup* pure[] = {&binder_w, &binder_invw, &binder_v, &binder_p, &binder_wv, &binder_vp, &binder_wvp,
+        &binder_v_prev, &binder_p_prev, &binder_wv_prev, &binder_vp_prev, &binder_wvp_prev,
+        &tree_binder_m_xform_v, &tree_binder_m_xform, &tree_binder_consts, &tree_binder_wave, &tree_binder_wind,
+        &tree_binder_c_scale, &tree_binder_c_bias, &tree_binder_c_sun};
+    for (const auto& constant : table->table)
+        if (constant->handler && std::find(std::begin(pure), std::end(pure), constant->handler) == std::end(pure)) return false;
+    return true;
+}
+#endif
 
 class cl_hemi_cube_pos_faces : public R_constant_setup
 {
@@ -96,6 +121,14 @@ class cl_texgen : public R_constant_setup
 		};
 #endif	//	USE_DX10
 
+#if defined(USE_DX11)
+		if (dlss::Active())
+		{
+			const auto jitter = dlss::RasterJitter();
+			mTexelAdjust._41 += jitter.x / RenderScreenWidth();
+			mTexelAdjust._42 += jitter.y / RenderScreenHeight();
+		}
+#endif
 		mTexgen.mul(mTexelAdjust, RCache.xforms.m_wvp);
 
 		RCache.set_c(C, mTexgen);
@@ -132,6 +165,14 @@ class cl_VPtexgen : public R_constant_setup
 		};
 #endif	//	USE_DX10
 
+#if defined(USE_DX11)
+		if (dlss::Active())
+		{
+			const auto jitter = dlss::RasterJitter();
+			mTexelAdjust._41 += jitter.x / RenderScreenWidth();
+			mTexelAdjust._42 += jitter.y / RenderScreenHeight();
+		}
+#endif
 		mTexgen.mul(mTexelAdjust, RCache.xforms.m_vp);
 
 		RCache.set_c(C, mTexgen);
@@ -612,8 +653,8 @@ static class cl_screen_res : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
-		RCache.set_c(C, (float)RDEVICE.dwWidth, (float)RDEVICE.dwHeight, 1.0f / (float)RDEVICE.dwWidth,
-		             1.0f / (float)RDEVICE.dwHeight);
+		RCache.set_c(C, (float)RenderScreenWidth(), (float)RenderScreenHeight(), 1.0f / (float)RenderScreenWidth(),
+		             1.0f / (float)RenderScreenHeight());
 	}
 } binder_screen_res;
 
@@ -1176,12 +1217,37 @@ static class ssfx_jitter : public R_constant_setup
 			JitterX = TAA_Offset[ Device.dwFrame % 4 ].x / Device.dwWidth;
 			JitterY = TAA_Offset[ Device.dwFrame % 4 ].y / Device.dwHeight;
 		}
+		if (dlss::Configured())
+		{
+			RCache.set_c(C, 0.f, 0.f, 0.f, 0.f);
+			return;
+		}
 #endif
 
 		RCache.set_c(C, JitterX * ps_ssfx_taa.y, JitterY * ps_ssfx_taa.y, ps_ssfx_taa.x, ps_ssfx_taa.w);
 
 	}
 }    ssfx_jitter;
+
+#if defined(USE_DX11)
+static class dlss_params : public R_constant_setup
+{
+    void setup(R_constant* C) override
+    {
+        RCache.set_c(C, 0.0f, float(dlss::RenderWidth()), float(dlss::RenderHeight()), 0.0f);
+    }
+} binder_dlss_params;
+static class dlss_temporal_jitter : public R_constant_setup
+{
+    void setup(R_constant* C) override
+    {
+        const auto current = dlss::RasterJitter();
+        const auto previous = dlss::PreviousRasterJitter();
+        const float width = float(dlss::RenderWidth()), height = float(dlss::RenderHeight());
+        RCache.set_c(C, current.x / width, current.y / height, previous.x / width, previous.y / height);
+    }
+} binder_dlss_temporal_jitter;
+#endif
 
 static class ssfx_fTimeDelta : public R_constant_setup
 {
@@ -1548,6 +1614,10 @@ void CBlender_Compile::SetMapping()
 	r_Constant("ssfx_timedelta", &ssfx_fTimeDelta);
 	r_Constant("ssfx_motionblur", &ssfx_motionblur);
 	r_Constant("ssfx_jitter", &ssfx_jitter);
+#if defined(USE_DX11)
+	r_Constant("dlss_params", &binder_dlss_params);
+	r_Constant("dlss_temporal_jitter", &binder_dlss_temporal_jitter);
+#endif
 	r_Constant("ssfx_pom", &ssfx_pom);
 
 	r_Constant("ssfx_terrain_pom", &ssfx_terrain_pom);

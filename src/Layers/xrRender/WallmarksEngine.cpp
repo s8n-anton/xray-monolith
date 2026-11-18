@@ -3,6 +3,9 @@
 //////////////////////////////////////////////////////////////////////
 
 #include "stdafx.h"
+#if defined(USE_DX11) && RENDER == R_R4
+#include "../xrRenderPC_R4/Dlss/DlssIntegration.h"
+#endif
 #include "WallmarksEngine.h"
 
 #include "../../xrEngine/xr_object.h"
@@ -466,7 +469,13 @@ void CWallmarksEngine::Render()
 	float _43 = Device.mProject._43;
 	Device.mProject._43 -= ps_r__WallmarkSHIFT;
 	RCache.set_xform_world(Fidentity);
-	RCache.set_xform_project(Device.mProject);
+	Fmatrix projection = Device.mProject;
+#if defined(USE_DX11) && RENDER == R_R4
+	// Native wallmark shaders must match the raster sample of the scene depth.
+	if (dlss::TemporalScene())
+		gra_temporal::Projection(projection, false);
+#endif
+	RCache.set_xform_project(projection);
 
 	Fmatrix mSavedView = Device.mView;
 	Fvector mViewPos;

@@ -1,0 +1,25 @@
+// Present existing postprocess shaders with display-sized position, heat and depth.
+Texture2D<float4> gra_position;
+Texture2D<float4> gra_heat;
+Texture2D<float> gra_depth;
+float4 gra_post_scale; // render/display xy, current jitter in render pixels zw
+
+struct GRA_PostInputs
+{
+    float4 position : SV_Target0;
+    float4 heat : SV_Target1;
+    float depth : SV_Depth;
+};
+
+GRA_PostInputs main(float4 position : SV_Position, float2 uv : TEXCOORD0)
+{
+    uint width, height;
+    gra_depth.GetDimensions(width, height);
+    int2 pixel = clamp(int2(floor(position.xy * gra_post_scale.xy + gra_post_scale.zw)),
+        int2(0, 0), int2(width, height) - 1);
+    GRA_PostInputs result;
+    result.position = gra_position.Load(int3(pixel, 0));
+    result.heat = gra_heat.Load(int3(pixel, 0));
+    result.depth = gra_depth.Load(int3(pixel, 0));
+    return result;
+}

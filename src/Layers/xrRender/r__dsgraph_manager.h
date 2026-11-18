@@ -20,6 +20,8 @@ public:
 	Fvector									i_vBase;		// input:	"view" point
 	CFrustum								i_frustum;		// input:	"view" frustum
 	Fmatrix									i_mXFORM;		// input:	4x4 xform
+    bool i_shadow_receiver_clip = false;
+    Fbox i_shadow_receiver_bounds;
 	CSector* i_start;		// input:	starting point
 	xrCriticalSection						P_CS;
 	xrSRWLock								S_LC;
@@ -36,6 +38,38 @@ public:
 	{
 		std::copy(mask, mask + 7, i_mask);
 	}
+    void set_shadow_receiver_bounds(const Fbox* bounds)
+    {
+        i_shadow_receiver_clip = bounds != nullptr;
+        if (bounds)
+            i_shadow_receiver_bounds.set(*bounds);
+    }
+    bool shadow_receiver_visible(const Fbox& world_bounds) const
+    {
+        if (!i_shadow_receiver_clip)
+            return true;
+
+        if (!world_bounds.is_valid() || !_valid(world_bounds.min) || !_valid(world_bounds.max) || !_valid(i_mXFORM)) return true;
+        Fbox projected;
+        projected.xform(world_bounds, i_mXFORM);
+        if (!projected.is_valid() || !_valid(projected.min) || !_valid(projected.max)) return true;
+        return projected.max.x >= i_shadow_receiver_bounds.min.x &&
+            projected.max.y >= i_shadow_receiver_bounds.min.y &&
+            projected.min.x <= i_shadow_receiver_bounds.max.x &&
+            projected.min.y <= i_shadow_receiver_bounds.max.y &&
+            projected.min.z <= i_shadow_receiver_bounds.max.z;
+    }
+    bool shadow_receiver_visible(const Fbox& local_bounds, const Fmatrix& world_xform) const
+    {
+        if (!i_shadow_receiver_clip)
+            return true;
+        if (!local_bounds.is_valid() || !_valid(local_bounds.min) || !_valid(local_bounds.max) || !_valid(world_xform))
+            return true;
+
+        Fbox world_bounds;
+        world_bounds.xform(local_bounds, world_xform);
+        return shadow_receiver_visible(world_bounds);
+    }
 	void initialize();
 	void destroy();
 	void traverse(CSector* start, CFrustum& F, Fvector& vBase, Fmatrix& mXFORM);
@@ -73,6 +107,17 @@ public:
 	void add_leafs_Dynamic(xr_vector<IRenderVisual*>& children, Fmatrix* xform);
 	void r_dsgraph_insert_dynamic(dxRender_Visual* pVisual, Fmatrix* xform);
 
+#if defined(USE_DX11) && RENDER == R_R4
+    struct PreparedWorld
+    {
+        Fmatrix world, view, projection;
+    };
+    xr_unordered_flat_map<const Fmatrix*, PreparedWorld> prepared_worlds;
+    xr_unordered_flat_map<const SPass*, ref_pass> packet_pass_owners;
+    Fmatrix prepared_view, prepared_projection;
+    u32 prepared_frame = u32(-1);
+    void SetPreparedWorld(const Fmatrix* world);
+#endif
 	void AddToRenderQueue(R_dsgraph::RenderQueue& queue, const R_dsgraph::DSGraphItem<u32, false>& item, const SPass& pass);
 	void r_dsgraph_render_graph(R_dsgraph::RenderQueueArray& queue, u32 _priority, bool _clear = true, bool static_geometry = true);
 	IC void r_dsgraph_render_graph(u32 _priority, bool _clear = true)
@@ -94,6 +139,12 @@ public:
 	template<typename T, bool Reverse>
 	void r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T, Reverse>& graph, bool _clear = true);
 	void r_dsgraph_capture_hud();
+#if RENDER == R_R4
+	void r_dsgraph_extract_native_ui();
+	void r_dsgraph_render_native_ui(bool renderHudUi);
+	void r_dsgraph_extract_native_lasers();
+	void r_dsgraph_render_native_lasers();
+#endif
 	void r_dsgraph_render_hud();
 	void r_dsgraph_render_hud_ui();
 	void r_dsgraph_render_lods(bool _setup_zb, bool _clear);
@@ -114,12 +165,18 @@ public:
 	void r_dsgraph_capture(bool lights = false, bool dynamic = false, CObject* O = nullptr);
 	void r_dsgraph_capture_lights();
 	void r_dsgraph_capture_static();
-	void r_dsgraph_capture_dynamic(CObject* O = nullptr);
+	void r_dsgraph_capture_dynamic(CObject* O = nullptr, const xr_vector<ISpatialShared>* prepared = nullptr, u64 revision = 0);
 
 	void clear()
 	{
 		xrSRWLockGuard guard(&S_LC, false);
 		RGraph.clear();
+        i_shadow_receiver_clip = false;
+#if defined(USE_DX11) && RENDER == R_R4
+        prepared_worlds.clear();
+        packet_pass_owners.clear();
+        prepared_frame = u32(-1);
+#endif
 		if (m_sector_frustums.size())
 		{
 			for (auto& pair : m_sector_frustums)

@@ -381,55 +381,58 @@ void CResourceManager::Delete(const Shader* S)
 	Msg("! ERROR: Failed to find complete shader");
 }
 
+xr_vector<ref_texture> CResourceManager::SnapshotReferencedTextures()
+{
+    xr_vector<ref_texture> textures;
+    xrCriticalSectionGuard guard(creationGuard);
+    textures.reserve(m_textures.size());
+    for (const auto& entry : m_textures)
+    {
+        CTexture* texture = entry.second;
+        if (!texture) continue;
+        // A zero count may mean destruction is waiting to remove the map entry.
+        auto& count = texture->dwReference;
+        u32 references = count.load(std::memory_order_relaxed);
+        while (references && references != u32(-1))
+        {
+            if (count.compare_exchange_weak(references, references + 1, std::memory_order_relaxed))
+            {
+                textures.push_back(ref_texture(texture, false));
+                break;
+            }
+        }
+    }
+    return textures;
+}
+
 void CResourceManager::DeferredUpload()
 {
-	if (!RDEVICE.b_is_Ready) return;
+    PROF_EVENT("Textures.DeferredUpload");
+    if (!RDEVICE.b_is_Ready) return;
 
-	Msg("CResourceManager::DeferredUpload -> START, size = %d", m_textures.size());
-
-	CTimer timer;
-	timer.Start();
-
-	// Snapshot the pointers under creationGuard so this walk doesn't run
-	// concurrently with _CreateTexture's insert into the same std::map, then
-	// release the lock before running Load() across PPL worker threads (some
-	// of which may themselves need creationGuard, e.g. via _CreateTexture).
-	xr_vector<CTexture*> textures;
-	{
-		xrCriticalSectionGuard guard(creationGuard);
-		textures.reserve(m_textures.size());
-		for (auto& pair : m_textures)
-			textures.push_back(pair.second);
-	}
-
-	static DWORD this_thread_id = 0;
-	this_thread_id = GetCurrentThreadId();
-	xr_parallel_foreach(textures.begin(), textures.end(), [](CTexture* texture)
-	{
-		if (this_thread_id != GetCurrentThreadId()) { PROF_THREAD("X-Ray PPL Thread") }
-		texture->Load();
-	});
-
-	Msg("texture loading time: %d", timer.GetElapsed_ms());
+    CTimer timer;
+    timer.Start();
+    auto textures = SnapshotReferencedTextures();
+    Msg("CResourceManager::DeferredUpload -> START, size = %u", u32(textures.size()));
+	const DWORD caller_thread = GetCurrentThreadId();
+    xr_parallel_foreach(textures.begin(), textures.end(), [caller_thread](const ref_texture& texture)
+    {
+        PROF_THREAD_IF(caller_thread != GetCurrentThreadId(), "Texture upload worker");
+        PROF_EVENT("Textures.Load");
+        texture->Load();
+    });
+    Msg("texture loading time: %d", timer.GetElapsed_ms());
 }
 
 void CResourceManager::DeferredUnload()
 {
-	if (!RDEVICE.b_is_Ready)
-		return;
+    if (!RDEVICE.b_is_Ready) return;
 
-	xr_vector<CTexture*> textures;
-	{
-		xrCriticalSectionGuard guard(creationGuard);
-		textures.reserve(m_textures.size());
-		for (auto& pair : m_textures)
-			textures.push_back(pair.second);
-	}
-
-	xr_parallel_foreach(textures.begin(), textures.end(), [](CTexture* texture)
-	{
-		texture->Unload();
-	});
+    auto textures = SnapshotReferencedTextures();
+    xr_parallel_foreach(textures.begin(), textures.end(), [](const ref_texture& texture)
+    {
+        texture->Unload();
+    });
 }
 
 void CResourceManager::UnloadAllTexturesOnLevelUnload()
@@ -563,6 +566,7 @@ void CResourceManager::Evict()
 }
 
 void CResourceManager::EvictStalledTextures() {
+  PROF_EVENT("Textures.EvictStalled");
 #if defined(USE_DX11)
   if (!ps_r__tex_evict_enabled)
     return;

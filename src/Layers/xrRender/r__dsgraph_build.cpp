@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "FVisual.h"
 
 #include "fhierrarhyvisual.h"
 #include "SkeletonCustom.h"
@@ -23,7 +24,7 @@ float r_ssaHZBvsTEX;
 ICF float CalcSSA(float& distSQ, Fvector& C, float R)
 {
 	distSQ = Device.vCameraPosition.distance_to_sqr(C) + EPS;
-    return (R * R / distSQ);
+    return R / distSQ;
 }
 
 ICF float CalcSSA(float& distSQ, Fvector& C, dxRender_Visual* V)
@@ -408,7 +409,19 @@ void CDSGraphManager::AddToRenderQueue(R_dsgraph::RenderQueue& queue, const R_ds
 		}
 	}
 
+#if defined(USE_DX11) && RENDER == R_R4
+    if (packet_pass_owners.find(&pass) == packet_pass_owners.end())
+        packet_pass_owners.emplace(&pass, ref_pass(const_cast<SPass*>(&pass)));
+#endif
 	queue.emplace_back(item, pass);
+#if defined(USE_DX11) && RENDER == R_R4
+    if (!item.pMatrix && item.pVisual && item.pVisual->Type == MT_NORMAL && Fvisual::StaticPassSafe(pass))
+    {
+        auto* mesh = static_cast<Fvisual*>(item.pVisual);
+        queue.back().static_batch = mesh->static_batch.get();
+        queue.back().static_first_index = mesh->static_batch_first_index;
+    }
+#endif
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -424,6 +437,9 @@ void CDSGraphManager::add_Dynamic(IRenderVisual* piVisual, Fmatrix* xform)
 
 	if (!i_mask[CDSGraphManager::fl_normal] && !!flags.test(IRenderVisualFlags::eNoShadow))
 		return;
+    if (pVisual->Type != MT_PARTICLE_GROUP && pVisual->Type != MT_PARTICLE_EFFECT &&
+        !shadow_receiver_visible(pVisual->vis.box, *xform)) return;
+
 
 	// Visual is 100% visible - simply add it
 	switch (pVisual->Type)
@@ -491,6 +507,9 @@ void CDSGraphManager::add_Dynamic(dxRender_Visual* pVisual, Fmatrix* xform)
 
 	if (!i_mask[CDSGraphManager::fl_normal] && !!flags.test(IRenderVisualFlags::eNoShadow))
 		return;
+    if (pVisual->Type != MT_PARTICLE_GROUP && pVisual->Type != MT_PARTICLE_EFFECT &&
+        !shadow_receiver_visible(pVisual->vis.box, *xform)) return;
+
 
 	// Visual is 100% visible - simply add it
 	switch (pVisual->Type)
@@ -580,6 +599,7 @@ void CDSGraphManager::add_Static(IRenderVisual* piVisual, CFrustum& frustum, u32
 
 	// Check frustum visibility and calculate distance to visual's center
 	vis_data& vis = pVisual->vis;
+    if (!shadow_receiver_visible(vis.box)) return;
 	EFC_Visible VIS = frustum.testSAABB(vis.sphere.P, vis.sphere.R, vis.box.data(), planes);
 
 	if (fcvNone == VIS)
@@ -630,8 +650,13 @@ void CDSGraphManager::add_Static(IRenderVisual* piVisual, CFrustum& frustum, u32
 		if (ssa > r_ssaLOD_B)
 #endif
 		{
-			// Add all children, perform tests
-			add_leafs_Static(pV->children);
+            if (fcvPartial == VIS)
+            {
+                for (auto V : pV->children)
+                    add_Static(V, frustum, planes);
+            }
+            else
+                add_leafs_Static(pV->children);
 		}
 	}break;
 
@@ -658,6 +683,7 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 
 	// Check visibility against all active frustums and propagate per-frustum masks.
 	vis_data& vis = pVisual->vis;
+    if (!shadow_receiver_visible(vis.box)) return;
 	bool anyVisible = false;
 	bool hasFullyVisibleFrustum = false;
 	xr_vector<u32> childMasks;
@@ -675,7 +701,7 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 			anyVisible = true;
 			hasFullyVisibleFrustum = true;
 			childMasks[i] = FULLY_VISIBLE_MASK;
-			continue;
+            break;
 		}
 
 		EFC_Visible VIS = frustums[i].testSAABB(vis.sphere.P, vis.sphere.R, vis.box.data(), planeMask);
@@ -691,6 +717,7 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 			// Preserve union semantics by marking this frustum as fully visible.
 			hasFullyVisibleFrustum = true;
 			childMasks[i] = FULLY_VISIBLE_MASK;
+            break;
 		}
 		else
 		{
@@ -745,7 +772,13 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 		if (ssa > r_ssaLOD_B)
 #endif
 		{
-			add_leafs_Static(pV->children);
+            if (hasFullyVisibleFrustum)
+                add_leafs_Static(pV->children);
+            else
+            {
+                for (auto V : pV->children)
+                    add_Static_MultiFrustum(V, frustums, childMasks);
+            }
 		}
 	}break;
 
@@ -760,6 +793,7 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 
 void CDSGraphManager::add_leaf_Static(dxRender_Visual* pVisual)
 {
+    if (!shadow_receiver_visible(pVisual->vis.box)) return;
 	if (R4FullDetailRejectStatic(pVisual, i_mask[CDSGraphManager::fl_normal]))
 		return;
 

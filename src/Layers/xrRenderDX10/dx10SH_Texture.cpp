@@ -305,33 +305,38 @@ void CTexture::Apply(u32 dwStage)
 	//   return;
 	//}
 
+#if defined(USE_DX11) && RENDER == R_R4
+    auto* view = gra_temporal::TextureView(this, m_pSRView);
+#else
+    auto* view = m_pSRView;
+#endif
 	if (dwStage < rstVertex) //	Pixel shader stage resources
 	{
 		//HW.pDevice->PSSetShaderResources(dwStage, 1, &m_pSRView);
-		SRVSManager.SetPSResource(dwStage, m_pSRView);
+		SRVSManager.SetPSResource(dwStage, view);
 	}
 	else if (dwStage < rstGeometry) //	Vertex shader stage resources
 	{
 		//HW.pDevice->VSSetShaderResources(dwStage-rstVertex, 1, &m_pSRView);
-		SRVSManager.SetVSResource(dwStage - rstVertex, m_pSRView);
+		SRVSManager.SetVSResource(dwStage - rstVertex, view);
 	}
 	else if (dwStage < rstHull) //	Geometry shader stage resources
 	{
 		//HW.pDevice->GSSetShaderResources(dwStage-rstGeometry, 1, &m_pSRView);
-		SRVSManager.SetGSResource(dwStage - rstGeometry, m_pSRView);
+		SRVSManager.SetGSResource(dwStage - rstGeometry, view);
 	}
 #ifdef USE_DX11
 	else if (dwStage < rstDomain) //	Geometry shader stage resources
 	{
-		SRVSManager.SetHSResource(dwStage - rstHull, m_pSRView);
+		SRVSManager.SetHSResource(dwStage - rstHull, view);
 	}
 	else if (dwStage < rstCompute) //	Geometry shader stage resources
 	{
-		SRVSManager.SetDSResource(dwStage - rstDomain, m_pSRView);
+		SRVSManager.SetDSResource(dwStage - rstDomain, view);
 	}
 	else if (dwStage < rstInvalid) //	Geometry shader stage resources
 	{
-		SRVSManager.SetCSResource(dwStage - rstCompute, m_pSRView);
+		SRVSManager.SetCSResource(dwStage - rstCompute, view);
 	}
 #endif
 	else

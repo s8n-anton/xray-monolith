@@ -211,6 +211,19 @@ public:
 	ref_rt rt_ssfx_taa;
 	ref_rt rt_ssfx_prev_frame;
 	ref_rt rt_ssfx_motion_vectors;
+    ref_rt rt_gra_motion;
+    ref_rt rt_gra_motion_resolved;
+    ref_rt rt_gra_reactive;
+    ref_rt rt_gra_linear_color;
+    ref_rt rt_gra_post_position;
+    ref_rt rt_gra_post_heat;
+    ref_rt rt_gra_blur_vectors;
+    ref_shader s_gra_motion_resolve;
+    ref_shader s_gra_post_inputs;
+    ref_shader s_gra_blur_vectors;
+    void DrawNativeScreenQuad(ref_selement& element, float width, float height);
+    void PrepareBlurMotion();
+    void PrepareFsrColor(ref_rt& destination);
 
 	ref_rt rt_ssfx_prevPos;
 
@@ -362,6 +375,14 @@ private:
 	ref_shader s_combine_volumetric;
 public:
 	ref_shader s_postprocess;
+	ref_shader s_dlss_postprocess;
+	ref_shader s_dlss_copy;
+	ref_texture t_dlss_scene_depth;
+	bool reported_native_ui = false;
+    bool reported_native_lasers = false; // One diagnostic per target lifetime.
+	ref_rt rt_dlss_post_source;
+	ref_rt rt_dlss_post_color;
+	ref_texture t_dlss_output;
 	ref_shader s_postprocess_msaa;
 	ref_geom g_postprocess;
 	ref_shader s_menu;
@@ -501,6 +522,9 @@ public:
 	void phase_combine();
 	void phase_combine_volumetric();
 	void phase_pp();
+	void phase_dlss_postprocess();
+	ref_rt& PostprocessColor();
+	ref_rt& PostprocessSource();
 
 	virtual void set_blur(float f) { param_blur = f; }
 	virtual void set_gray(float f) { param_gray = f; }

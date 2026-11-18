@@ -232,6 +232,7 @@ public:
 	SGeometry* CreateGeom(u32 FVF, ID3DVertexBuffer* vb, ID3DIndexBuffer* ib);
 	void DeleteGeom(const SGeometry* VS);
 	void DeferredLoad(BOOL E) { bDeferredLoad = E; }
+    xr_vector<ref_texture> SnapshotReferencedTextures();
 	void DeferredUpload();
 	void DeferredUnload();
 	void UnloadAllTexturesOnLevelUnload();

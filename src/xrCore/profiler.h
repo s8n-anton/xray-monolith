@@ -2,7 +2,14 @@
 
 // Profiler backends
 #define PROFILER_NONE   (0)
-#define PROFILER_OPTICK (1)
+#ifndef PROFILER_OPTICK
+#   define PROFILER_OPTICK (1)
+#endif
+
+// Verified configurations also define XRCORE_PROFILER; keep Optick in Profiled only.
+#if defined(USE_VERIFY_IN_RELEASE)
+#   undef XRCORE_PROFILER
+#endif
 
 // Set active profiler backend
 #if !defined(XRCORE_PROFILER)
@@ -13,15 +20,49 @@
 // Implement profiler macro interface
 #if XRCORE_PROFILER == PROFILER_OPTICK
 #	include "../3rd party/optick-git/src/optick.h"
-#	define PROF_THREAD(Name) OPTICK_THREAD(Name)
-#	define PROF_START_CAPTURE() OPTICK_START_CAPTURE()
-#	define PROF_STOP_CAPTURE() OPTICK_STOP_CAPTURE()
-#	define PROF_SAVE_CAPTURE(Name) OPTICK_SAVE_CAPTURE(Name)
-#	define PROF_FRAME(Name) OPTICK_FRAME(Name)
-#	define PROF_EVENT(Name) OPTICK_EVENT(Name)
-#	define PROF_EVENT_DYNAMIC(...)	 static ::Optick::EventDescription* OPTICK_CONCAT(autogen_description_, __LINE__) = nullptr; \
-							 OPTICK_CONCAT(autogen_description_, __LINE__) = ::Optick::CreateDescription(OPTICK_FUNC, __FILE__, __LINE__, ##__VA_ARGS__); \
-							 ::Optick::Event OPTICK_CONCAT(autogen_event_, __LINE__)( *(OPTICK_CONCAT(autogen_description_, __LINE__)) ); 
+
+struct xrOptickThreadScope
+{
+    xrOptickThreadScope(const xrOptickThreadScope&) = delete;
+    xrOptickThreadScope& operator=(const xrOptickThreadScope&) = delete;
+
+    explicit xrOptickThreadScope(const char* name, bool enabled = true) : registered(enabled)
+    {
+        if (registered && Depth()++ == 0 && !*Optick::GetEventStorageSlotForCurrentThread())
+            owns_registration = Optick::RegisterThread(name);
+    }
+
+    explicit xrOptickThreadScope(const wchar_t* name, bool enabled = true) : registered(enabled)
+    {
+        if (registered && Depth()++ == 0 && !*Optick::GetEventStorageSlotForCurrentThread())
+            owns_registration = Optick::RegisterThread(name);
+    }
+
+    ~xrOptickThreadScope()
+    {
+        if (!registered || --Depth() != 0 || !owns_registration)
+            return;
+
+        *Optick::GetEventStorageSlotForCurrentThread() = nullptr;
+        Optick::UnRegisterThread(false);
+    }
+
+private:
+    // PPL waits can run nested tasks on an already registered thread.
+    static unsigned& Depth() { static thread_local unsigned depth = 0; return depth; }
+    bool registered;
+    bool owns_registration = false;
+};
+
+#	define PROF_THREAD(Name) xrOptickThreadScope OPTICK_CONCAT(optickThreadScope_, __LINE__)(Name);
+#	define PROF_THREAD_IF(Condition, Name) xrOptickThreadScope OPTICK_CONCAT(optickThreadScope_, __LINE__)(Name, Condition);
+#	define PROF_START_CAPTURE(...) OPTICK_START_CAPTURE(__VA_ARGS__)
+#	define PROF_STOP_CAPTURE(...) OPTICK_STOP_CAPTURE(__VA_ARGS__)
+#	define PROF_SAVE_CAPTURE(...) OPTICK_SAVE_CAPTURE(__VA_ARGS__)
+#	define PROF_FRAME(...) OPTICK_FRAME(__VA_ARGS__)
+#	define PROF_EVENT(...) OPTICK_EVENT(__VA_ARGS__)
+#	define PROF_TAG(Name, Value) OPTICK_TAG(Name, Value)
+#	define PROF_EVENT_DYNAMIC(Name) OPTICK_EVENT_DYNAMIC(Name)
 #	define START_PROFILE(a) { PROF_EVENT(a)
 #	define STOP_PROFILE		}
 #else
@@ -29,10 +70,12 @@
 #	define STOP_PROFILE		}
 
 #	define PROF_THREAD(Name)
-#	define PROF_START_CAPTURE()
-#	define PROF_STOP_CAPTURE()
-#	define PROF_SAVE_CAPTURE(Name)
-#	define PROF_FRAME(Name)
-#	define PROF_EVENT(Name)
+#	define PROF_THREAD_IF(Condition, Name)
+#	define PROF_START_CAPTURE(...)
+#	define PROF_STOP_CAPTURE(...)
+#	define PROF_SAVE_CAPTURE(...)
+#	define PROF_FRAME(...)
+#	define PROF_EVENT(...)
+#	define PROF_TAG(Name, Value) ((void)0)
 #	define PROF_EVENT_DYNAMIC(...) {};
 #endif

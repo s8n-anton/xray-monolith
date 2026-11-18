@@ -7,6 +7,11 @@
 #include "../../xrEngine/CustomHUD.h"
 
 #include "FBasicVisual.h"
+#include "FVisual.h"
+#include "FTreeVisual.h"
+#if defined(USE_DX11) && RENDER == R_R4
+#include "StaticDrawPacketPolicy.h"
+#endif
 #include "CHudInitializer.h"
 
 #include "fhierrarhyvisual.h"
@@ -15,6 +20,9 @@
 #include "flod.h"
 
 #include "../../xrEngine/xr_object.h"
+#if RENDER == R_R4
+#include "../xrRenderPC_R4/Dlss/DlssNativeUi.h"
+#endif
 
 using namespace R_dsgraph;
 
@@ -57,6 +65,9 @@ ICF float calcLOD(float ssa/*fDistSq*/, float R)
 template<typename T, bool Reverse>
 void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T, Reverse>& graph, bool _clear)
 {
+#if defined(USE_DX11) && RENDER == R_R4
+    gra_temporal::SetIdentity(nullptr, nullptr);
+#endif
     if (graph.empty())
         return;
 
@@ -74,14 +85,54 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 		//{
 		//	//new feature
 		//}
+#if defined(USE_DX11) && RENDER == R_R4
+        gra_temporal::SetIdentity(V, item.pObject, item.b_hud_mode);
+#endif
 		V->Render(calcLOD(item.ssa, V->vis.sphere.R));
 	}
 
 	if (_clear)
 		graph.clear();
 
+#if defined(USE_DX11) && RENDER == R_R4
+    gra_temporal::SetIdentity(nullptr, nullptr);
+#endif
 	RCache.set_xform_world(Fidentity);
 }
+
+#if defined(USE_DX11) && RENDER == R_R4
+void CDSGraphManager::SetPreparedWorld(const Fmatrix* world)
+{
+    const Fmatrix& view = RCache.get_xform_view();
+    const Fmatrix& projection = RCache.get_xform_project();
+    if (prepared_frame != Device.dwFrame || memcmp(&prepared_view, &view, sizeof(Fmatrix)) ||
+        memcmp(&prepared_projection, &projection, sizeof(Fmatrix)))
+    {
+        prepared_worlds.clear();
+        prepared_frame = Device.dwFrame;
+        prepared_view = view;
+        prepared_projection = projection;
+    }
+    auto found = prepared_worlds.find(world);
+    if (found == prepared_worlds.end() || memcmp(&found->second.world, world, sizeof(Fmatrix)))
+    {
+        PROF_EVENT("Render.Graph.PrepareWorldMatrix");
+        // Bound retained scratch; a very large scene retains the native path.
+        if (prepared_worlds.size() >= 8192)
+        {
+            RCache.set_xform_world(*world);
+            return;
+        }
+        auto& result = prepared_worlds[world];
+        result.world = *world;
+        result.view.mul_43(view, result.world);
+        result.projection.mul(projection, result.view);
+        found = prepared_worlds.find(world);
+    }
+    const auto& result = found->second;
+    RCache.xforms.set_W_prepared(result.world, result.view, result.projection);
+}
+#endif
 
 void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _priority, bool _clear, bool static_geometry)
 {
@@ -93,12 +144,61 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 		if (queue.empty())
 			continue;
 
-		// 1. Sort by generated sort key to replicate previous fixed map behaviour
+		// Exact pipelines retain their key ordering; immutable members order by shared IB range.
+#if defined(USE_DX11) && RENDER == R_R4
+        const auto compare = [](const RenderPacket& a, const RenderPacket& b)
+        {
+            if (!(a.sortKey == b.sortKey)) return a.sortKey < b.sortKey;
+            if (a.static_batch != b.static_batch) return std::less<const void*>()(a.static_batch, b.static_batch);
+            return a.static_first_index < b.static_first_index;
+        };
+#else
+        const auto compare = [](const RenderPacket& a, const RenderPacket& b) { return a < b; };
+#endif
 		if (queue.size() < 4096)
-            std::sort(queue.begin(), queue.end());
+            std::sort(queue.begin(), queue.end(), compare);
 		else
-            xr_parallel_sort(queue.begin(), queue.end());
+            xr_parallel_sort(queue.begin(), queue.end(), compare);
 
+#if defined(USE_DX11) && RENDER == R_R4
+        if (static_geometry && _priority == 0 && RImplementation.phase == CRender::PHASE_SMAP && !RImplementation.o.Tshadows)
+        {
+            PROF_EVENT("Render.Shadow.SelectStaticGroups");
+            static u32 serial = 0;
+            for (size_t first = 0; first < queue.size();)
+            {
+                const auto* pass = queue[first].source_pass;
+                const u32 type = queue[first].item.pVisual->Type;
+                size_t end = first;
+                while (end < queue.size() && queue[end].source_pass == pass && queue[end].item.pVisual->Type == type && (type == MT_NORMAL || type == MT_TREE_ST)) ++end;
+                if (end - first > 1 && pass && (type == MT_TREE_ST || Fvisual::ShadowBatchPassSafe(*pass)))
+                {
+                    if (!++serial) ++serial;
+                    for (size_t i = first; i < end; ++i)
+                    {
+                        if (type == MT_TREE_ST)
+                        {
+                            static_cast<FTreeVisual*>(queue[i].item.pVisual)->SelectShadowBatch(serial);
+                            queue[i].shadow_ticket = serial;
+                            continue;
+                        }
+                        auto& mesh = *static_cast<Fvisual*>(queue[i].item.pVisual);
+                        if (!mesh.shadow_batch || !mesh.ShadowBatchMemberValid()) continue;
+                        auto& batch = *mesh.shadow_batch;
+                        if (batch.selection.begin(Device.dwFrame, serial))
+                            batch.binding_valid = batch.pass._get() == pass && batch.vertex_revision == pass->vs->shadow_shader_revision &&
+                                batch.pixel_revision == pass->ps->shadow_shader_revision;
+                        if (batch.binding_valid)
+                        {
+                            batch.selection.add(mesh.shadow_batch_member, u32(batch.members.size()));
+                            queue[i].shadow_ticket = serial;
+                        }
+                    }
+                }
+                first = end > first ? end : first + 1;
+            }
+        }
+#endif
 		// 2. Render
 		vs_type pVS = nullptr;
 
@@ -119,8 +219,37 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 
         u64 high = 0;
 
+        #if defined(USE_DX11) && RENDER == R_R4
+        std::shared_ptr<Fvisual::StaticBatch> batch;
+        const SPass* batch_pass = nullptr;
+        u32 batch_first = 0, batch_count = 0, batch_vertices = 0, combined_draws = 0, combined_members = 0;
+        float batch_lod = 0.f;
+        auto flush_static = [&]()
+        {
+            if (!batch) return;
+            RCache.LOD.set_LOD(batch_lod);
+            RCache.set_Geometry(batch->geometry);
+            RCache.Render(D3DPT_TRIANGLELIST, batch->base_vertex, 0, batch->vertex_count, batch_first, batch_count / 3);
+            RCache.stat.r.s_static.add(batch_vertices);
+            batch.reset();
+            batch_count = batch_vertices = 0;
+            ++combined_draws;
+        };
+#endif
         for (auto& packet : queue)
         {
+            #if defined(USE_DX11) && RENDER == R_R4
+            const float packet_lod = calcLOD(packet.item.ssa, packet.item.pVisual->vis.sphere.R);
+            auto* mesh = packet.item.pVisual->Type == MT_NORMAL ? static_cast<Fvisual*>(packet.item.pVisual) : nullptr;
+            const auto* pass = packet.source_pass;
+            const bool eligible = static_geometry && RImplementation.phase == CRender::PHASE_NORMAL && _priority == 0 && mesh &&
+                mesh->StaticBatchValid() && mesh->static_batch.get() == packet.static_batch &&
+                mesh->static_batch_first_index == packet.static_first_index && pass && Fvisual::StaticPassSafe(*pass) &&
+                pass->vs._get() == packet.pVS && pass->ps->ps == packet.pPS && pass->constants._get() == packet.pCS &&
+                pass->state->state == packet.pState && pass->T._get() == packet.pTextures;
+            if (batch && (!eligible || batch != mesh->static_batch || batch_pass != pass || batch_lod != packet_lod ||
+                !gra_render::adjacent_static_range(batch_first, batch_count, mesh->static_batch_first_index))) flush_static();
+#endif
             auto& currentKey = packet.sortKey;
             if (currentKey.high != high)
             {
@@ -183,7 +312,11 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 			auto& item = packet.item;
 			if (!static_geometry)
 			{
-				RCache.set_xform_world(*item.pMatrix);
+				#if defined(USE_DX11) && RENDER == R_R4
+                SetPreparedWorld(item.pMatrix);
+#else
+                RCache.set_xform_world(*item.pMatrix);
+#endif
 				RImplementation.apply_object(item.pObject);
 				RImplementation.apply_lmaterial();
 			}
@@ -192,12 +325,43 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 #ifdef USE_DX11
 			RCache.LOD.set_LOD(LOD);
 #endif
-			item.pVisual->Render(LOD);
+			#if defined(USE_DX11) && RENDER == R_R4
+            if (eligible)
+            {
+                if (!batch)
+                {
+                    batch = mesh->static_batch;
+                    batch_pass = pass;
+                    batch_lod = LOD;
+                    batch_first = mesh->static_batch_first_index;
+                }
+                batch_count += mesh->iCount;
+                batch_vertices += mesh->vCount;
+                ++combined_members;
+                continue;
+            }
+#endif
+#if defined(USE_DX11) && RENDER == R_R4
+            if (static_geometry && item.pVisual->Type == MT_TREE_ST && !RCache.is_TessEnabled() &&
+                static_cast<FTreeVisual*>(item.pVisual)->DrawShadowBatch(LOD, packet.shadow_ticket)) continue;
+            if (static_geometry && mesh && !RCache.is_TessEnabled() &&
+                !memcmp(&RCache.xforms.m_w, &Fidentity, sizeof(Fmatrix)) && mesh->DrawShadowBatch(packet.shadow_ticket)) continue;
+#endif
+            item.pVisual->Render(LOD);
 		}
 
+#if defined(USE_DX11) && RENDER == R_R4
+        flush_static();
+        { PROF_EVENT("Render.Static.BatchStats");
+          PROF_TAG("Draws", combined_draws);
+          PROF_TAG("Members", combined_members); }
+#endif
 		if (_clear)
 			queue.clear();
 	}
+#if defined(USE_DX11) && RENDER == R_R4
+    gra_temporal::SetIdentity(nullptr, nullptr);
+#endif
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -311,6 +475,83 @@ void CDSGraphManager::r_dsgraph_render_ScopeSorted()  //  Redotix99: for 3D Shad
 	// Rendering
 	RImplementation.rmNear();
 	r_dsgraph_render_graph_sorted(RGraph.mapScopeHUDSorted, true);
+	RImplementation.rmNormal();
+}
+#endif
+
+#if RENDER == R_R4
+void CDSGraphManager::r_dsgraph_extract_native_ui()
+{
+	// Hold PDA screens and WearableDevices screen glass for the native pass.
+	// Attachment widgets draw directly through RenderActiveItemUI, outside these
+	// queues. Their glass must follow them instead of being baked into the scene.
+	RGraph.hasNativeHudAttachments = false;
+	dlss::ExtractNativeUi(RGraph.mapHUDSorted.Sorted, RGraph.mapHUDNativeUi, [this](const auto& item)
+	{
+		for (const auto& pass : item.pSE->passes)
+		{
+			if (!pass->T) continue;
+			for (const auto& texture : *pass->T)
+			{
+				if (!texture.second) continue;
+				if (texture.second->cName == "$user$ui") return true;
+				if (dlss::IsWearableScreenGlass(texture.second->cName.c_str()))
+				{
+					RGraph.hasNativeHudAttachments = true;
+					return true;
+				}
+			}
+		}
+		return false;
+	});
+	// Do not leave a second copy in an emissive or distortion scene pass.
+	dlss::RemoveNativeUiDuplicates(RGraph.mapHUDSorted.Emissive, RGraph.mapHUDNativeUi);
+	dlss::RemoveNativeUiDuplicates(RGraph.mapHUDSorted.Distort, RGraph.mapHUDNativeUi);
+}
+
+void CDSGraphManager::r_dsgraph_extract_native_lasers()
+{
+    const auto isLaser = [](const auto& item)
+    {
+        for (const auto& pass : item.pSE->passes)
+        {
+            const char* name = pass->ps ? pass->ps->cName.c_str() : nullptr;
+            if (name && !strncmp(name, "models_laserbeam", sizeof("models_laserbeam") - 1))
+                return true;
+        }
+        return false;
+    };
+
+    auto& hud = RGraph.mapHUDSorted;
+    auto& world = RGraph.mapDynamicSorted;
+    dlss::ExtractNativeUi(hud.Sorted, RGraph.mapGraHudLasers, isLaser);
+    dlss::ExtractNativeUi(world.Sorted, RGraph.mapGraWorldLasers, isLaser);
+    dlss::RemoveNativeUiDuplicates(hud.Emissive, RGraph.mapGraHudLasers);
+    dlss::RemoveNativeUiDuplicates(hud.Distort, RGraph.mapGraHudLasers);
+    dlss::RemoveNativeUiDuplicates(world.Emissive, RGraph.mapGraWorldLasers);
+    dlss::RemoveNativeUiDuplicates(world.Distort, RGraph.mapGraWorldLasers);
+}
+
+void CDSGraphManager::r_dsgraph_render_native_lasers()
+{
+    r_dsgraph_render_graph_sorted(RGraph.mapGraWorldLasers, true);
+    if (RGraph.mapGraHudLasers.empty()) return;
+
+    CHudInitializer initializer(true);
+    RImplementation.rmNear();
+    r_dsgraph_render_graph_sorted(RGraph.mapGraHudLasers, true);
+    RImplementation.rmNormal();
+}
+
+void CDSGraphManager::r_dsgraph_render_native_ui(bool renderHudUi)
+{
+	PROF_EVENT("r_dsgraph_render_native_ui");
+	// Draw widgets once, at display resolution with the unjittered HUD projection,
+	// before the sorted PDA/glass meshes, preserving the forward-pass ordering.
+	if (renderHudUi) r_dsgraph_render_hud_ui();
+	CHudInitializer initializer(true);
+	RImplementation.rmNear();
+	r_dsgraph_render_graph_sorted(RGraph.mapHUDNativeUi, true);
 	RImplementation.rmNormal();
 }
 #endif
@@ -444,7 +685,7 @@ void CDSGraphManager::r_dsgraph_render_distort()
 #include"LightTrack.h"
 void CDSGraphManager::r_dsgraph_capture_static()
 {
-	PROF_EVENT("r_dsgraph_capture_static")
+    PROF_EVENT("Render.Static.UnionFrustumCapture");
 	const bool dbg_enabled = PortalTraverseDbg_Enabled();
 	PortalTraverseDebugStats* dbg = dbg_enabled ? &PortalTraverseDbg_Get() : nullptr;
 	const bool opt_bucket = PortalTraverseDbg_IsOptions(i_options);
@@ -567,7 +808,7 @@ void CDSGraphManager::r_dsgraph_capture_lights()
 	}
 }
 
-void CDSGraphManager::r_dsgraph_capture_dynamic(CObject* O)
+void CDSGraphManager::r_dsgraph_capture_dynamic(CObject* O, const xr_vector<ISpatialShared>* prepared, u64 revision)
 {
 	PROF_EVENT("r_dsgraph_capture_dynamic")
 	const bool dbg_enabled = PortalTraverseDbg_Enabled();
@@ -578,14 +819,27 @@ void CDSGraphManager::r_dsgraph_capture_dynamic(CObject* O)
 	{
 		if (psDeviceFlags.test(rsDrawDynamic))
 		{
-			// Traverse object database
-			g_SpatialSpace->q_frustum
-			(
-				lstRenderables,
-				ISpatial_DB::O_ORDERED,
-				i_doptions,
-				i_frustum
-			);
+            bool reused = false;
+            if (prepared)
+            {
+                xrSRWLockGuard guard(&g_SpatialSpace->db_lock, true);
+                if (g_SpatialSpace->query_revision.load(std::memory_order_acquire) == revision)
+                {
+                    lstRenderables = *prepared;
+                    reused = true;
+                }
+            }
+            if (!reused)
+            {
+				// Traverse object database
+				g_SpatialSpace->q_frustum
+				(
+					lstRenderables,
+					ISpatial_DB::O_ORDERED,
+					i_doptions,
+					i_frustum
+				);
+            }
 			if (dbg)
 			{
 				const u32 spatial_count = u32(lstRenderables.size());

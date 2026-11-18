@@ -7,6 +7,9 @@
 #pragma warning(pop)
 
 #include "../../xrCDB/frustum.h"
+#if defined(USE_DX11) && RENDER == R_R4
+#include "FTreeVisual.h"
+#endif
 
 #if defined(USE_DX10) || defined(USE_DX11)
 #include "../xrRenderDX10/StateManager/dx10StateManager.h"
@@ -15,6 +18,12 @@
 
 void CBackend::OnFrameEnd()
 {
+#if defined(USE_DX11) && RENDER == R_R4
+    { PROF_EVENT("Render.Shadow.TreeStats"); FTreeVisual::ProfileShadowStats(); }
+#endif
+#if defined(USE_DX11) || defined(USE_DX10)
+    { PROF_EVENT("Render.Constants.Stats"); dx10ConstantBuffer::ProfileStats(); }
+#endif
 	//#ifndef DEDICATED_SERVER
 #ifndef _EDITOR
 	if (!g_dedicated_server)
@@ -39,6 +48,12 @@ void CBackend::OnFrameEnd()
 
 void CBackend::OnFrameBegin()
 {
+#if defined(USE_DX11) && RENDER == R_R4
+    FTreeVisual::ResetShadowStats();
+#endif
+#if defined(USE_DX11) || defined(USE_DX10)
+    dx10ConstantBuffer::ResetStats();
+#endif
 	//#ifndef DEDICATED_SERVER
 #ifndef _EDITOR
 	if (!g_dedicated_server)
@@ -62,6 +77,11 @@ void CBackend::OnFrameBegin()
 
 void CBackend::Invalidate()
 {
+#if defined(USE_DX11) && RENDER == R_R4
+    temporal_bound_vertex = nullptr;
+    temporal_bound_pixel = nullptr;
+    pRT[4] = nullptr;
+#endif
 	pRT[0] = NULL;
 	pRT[1] = NULL;
 	pRT[2] = NULL;
@@ -86,6 +106,7 @@ void CBackend::Invalidate()
 	cs = 0;
 #endif
 	ctable = NULL;
+    ++ctable_serial;
 
 	T = NULL;
 	M = NULL;

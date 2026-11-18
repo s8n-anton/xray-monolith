@@ -93,6 +93,7 @@ CDetailManager::CDetailManager()
 	m_global_time_old = 0;
 
     m_frame_calc = 0;
+    m_visible_bounds.invalidate();
     m_frame_rendered.store(0, std::memory_order_relaxed);
 
 #ifdef DETAIL_RADIUS
@@ -267,6 +268,9 @@ void CDetailManager::Load()
 #endif
 void CDetailManager::Unload()
 {
+#if RENDER == R_R4
+    for (u32 i = 0; i < dm_cache_size; ++i) ReleaseRenderCache(cache_pool[i]);
+#endif
 	auto I = std::find(Device.seqParallelRender.begin(), Device.seqParallelRender.end(), xr_make_delegate(this, &CDetailManager::MT_CALC));
 
 	if (I != Device.seqParallelRender.end())
@@ -292,12 +296,74 @@ void CDetailManager::Unload()
 extern ECORE_API float r_ssaDISCARD;
 extern float ps_r__ssaDISCARD_exp;
 extern float ps_r__ssaDISCARD_fade_k;
+#if RENDER == R_R4
+void CDetailManager::ReleaseRenderCache(Slot& slot)
+{
+    for (auto& part : slot.G)
+        for (auto& items : part.r_items)
+        {
+            m_render_cache_bytes -= u32(items.cached_constants.capacity() * sizeof(Fvector4));
+            items.cached_constants.clear_and_free();
+            items.cache_state = SlotRenderItems::Invalid;
+        }
+}
+
+bool CDetailManager::BuildRenderCache(SlotRenderItems& items)
+{
+    if (items.cache_state != SlotRenderItems::Settled || items.empty()) return false;
+    // Memory bound, not a frame-work quota. Other lists keep the original draw path.
+    constexpr u32 cache_limit = 64u * 1024u * 1024u;
+    if (items.size() > cache_limit / (5 * sizeof(Fvector4))) return false;
+    const u32 count = u32(items.size());
+    const u32 bytes = count * 5 * sizeof(Fvector4);
+    const u32 previous_bytes = u32(items.cached_constants.capacity() * sizeof(Fvector4));
+    if (bytes > previous_bytes && bytes - previous_bytes > cache_limit - m_render_cache_bytes) return false;
+    PROF_EVENT("Details.Cache.Build");
+    items.cached_constants.reserve(count * 5);
+    m_render_cache_bytes += u32(items.cached_constants.capacity() * sizeof(Fvector4)) - previous_bytes;
+    if (m_render_cache_bytes > cache_limit)
+    {
+        m_render_cache_bytes -= u32(items.cached_constants.capacity() * sizeof(Fvector4));
+        items.cached_constants.clear_and_free();
+        return false;
+    }
+    items.cached_constants.resize(count * 5);
+    items.cached_max_distance = 0.f;
+    for (u32 i = 0; i < count; ++i)
+    {
+        const SlotItem& instance = *items[i];
+        if (!(instance.alpha > 0.f) || instance.alpha != instance.alpha_target || !_valid(instance.alpha) ||
+            !_valid(instance.distance) || instance.distance < 0.f)
+        {
+            items.cache_state = SlotRenderItems::Invalid;
+            return false;
+        }
+        const Fmatrix& M = instance.mRotY_calculated;
+        if (!_valid(M))
+        {
+            items.cache_state = SlotRenderItems::Invalid;
+            return false;
+        }
+        Fvector4* data = items.cached_constants.data() + i * 4;
+        data[0].set(M._11, M._21, M._31, M._41);
+        data[1].set(M._12, M._22, M._32, M._42);
+        data[2].set(M._13, M._23, M._33, M._43);
+        data[3].set(instance.c_sun, instance.c_sun, instance.c_sun, instance.c_hemi);
+        items.cached_constants[count * 4 + i].set(instance.normal.x, instance.normal.y, instance.normal.z, instance.alpha);
+        items.cached_max_distance = _max(items.cached_max_distance, instance.distance);
+    }
+    items.cache_state = SlotRenderItems::Ready; // Publish only the complete owner-built block.
+    return true;
+}
+#endif
+
 void CDetailManager::UpdateVisibleM()
 {
+    m_visible_bounds.invalidate();
 	Fvector EYE = RDEVICE.vCameraPosition_saved;
 
 	CFrustum View;
-	View.CreateFromMatrix(RDEVICE.mFullTransform_saved, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
+	View.CreateFromCamera(RDEVICE.mFullTransform_saved);
 
 	CFrustum View_old;
 	Fmatrix Viewm_old = RDEVICE.mFullTransform;
@@ -323,8 +389,8 @@ void CDetailManager::UpdateVisibleM()
 			{
 				continue;
 			}
-			u32 mask = 0xff;
-			u32 res = View.testSphere(MS.vis.sphere.P, MS.vis.sphere.R, mask);
+			u32 mask = View.getMask();
+			u32 res = View.testSAABB(MS.vis.sphere.P, MS.vis.sphere.R, MS.vis.box.data(), mask);
 			if (fcvNone == res)
 			{
 				continue; // invisible-view frustum
@@ -351,7 +417,7 @@ void CDetailManager::UpdateVisibleM()
 				if (fcvPartial == res)
 				{
 					u32 _mask = mask;
-					u32 _res = View.testSphere(S.vis.sphere.P, S.vis.sphere.R, _mask);
+					u32 _res = View.testSAABB(S.vis.sphere.P, S.vis.sphere.R, S.vis.box.data(), _mask);
 					if (fcvNone == _res)
 					{
 						continue; // invisible-view frustum
@@ -389,9 +455,15 @@ void CDetailManager::UpdateVisibleM()
 						SlotPart& sp = S.G[sp_id];
 						if (sp.id == DetailSlot::ID_Empty) continue;
 
-						sp.r_items[0].clear_not_free();
-						sp.r_items[1].clear_not_free();
-						sp.r_items[2].clear_not_free();
+						#if RENDER == R_R4
+                        u32 written[3]{};
+                        bool identical[3];
+                        for (u32 wave = 0; wave < 3; ++wave)
+                            identical[wave] = !S.hidden && sp.r_items[wave].cache_state == SlotRenderItems::Ready &&
+                                sp.r_items[wave].cached_constants.size() == sp.r_items[wave].size() * 5;
+#else
+                        for (auto& items : sp.r_items) items.clear_not_free();
+#endif
 
 						float R = objects[sp.id]->bv_sphere.R;
 						float Rq_drcp = R * R * dist_sq_rcp; // reordered expression for 'ssa' calc
@@ -438,13 +510,24 @@ void CDetailManager::UpdateVisibleM()
 							u32 vis_id = 0;
 							if (ssa > r_ssaCHEAP) vis_id = Item.vis_ID;
 
-							Fmatrix& M = Item.mRotY_calculated;
+							Fmatrix M;
 							M = Item.mRotY;
 							M._11*=scale; M._21*=scale; M._31*=scale;
 							M._12*=scale; M._22*=scale; M._32*=scale;
 							M._13*=scale; M._23*=scale; M._33*=scale;
 
-							sp.r_items[vis_id].push_back(*siIT);
+							#if RENDER == R_R4
+                            auto& items = sp.r_items[vis_id];
+                            const u32 index = written[vis_id]++;
+                            identical[vis_id] = identical[vis_id] && index < items.size() && items[index] == &Item &&
+                                !memcmp(&Item.mRotY_calculated, &M, sizeof(Fmatrix)) &&
+                                Item.alpha == Item.alpha_target && Item.alpha == 1.f && Item.distance == dist_sq;
+                            if (index < items.size()) items[index] = &Item;
+                            else items.push_back(&Item);
+#else
+                            sp.r_items[vis_id].push_back(*siIT);
+#endif
+                            Item.mRotY_calculated = M;
 							
 							if (S.hidden)
 							{
@@ -456,8 +539,18 @@ void CDetailManager::UpdateVisibleM()
 							Item.position = S.vis.sphere.P;
 							//2							visible[vis_id][sp.id].push_back(&Item);
 						}
+#if RENDER == R_R4
+                        for (u32 wave = 0; wave < 3; ++wave)
+                        {
+                            auto& items = sp.r_items[wave];
+                            identical[wave] = identical[wave] && written[wave] == items.size();
+                            items.resize(written[wave]);
+                            if (!identical[wave]) items.cache_state = SlotRenderItems::Invalid;
+                        }
+#endif
 					}
 				}
+                bool slot_visible = false;
 				for (int sp_id = 0; sp_id < dm_obj_in_slot; sp_id++)
 				{
 					SlotPart& sp = S.G[sp_id];
@@ -465,16 +558,20 @@ void CDetailManager::UpdateVisibleM()
 					if (!sp.r_items[0].empty())
 					{
 						m_visibles[0][sp.id].push_back(&sp.r_items[0]);
+                        slot_visible = true;
 					}
 					if (!sp.r_items[1].empty())
 					{
 						m_visibles[1][sp.id].push_back(&sp.r_items[1]);
+                        slot_visible = true;
 					}
 					if (!sp.r_items[2].empty())
 					{
 						m_visibles[2][sp.id].push_back(&sp.r_items[2]);
+                        slot_visible = true;
 					}
 				}
+                if (slot_visible) m_visible_bounds.merge(S.vis.box);
 			}
 		}
 	}
@@ -514,6 +611,14 @@ void CDetailManager::Render()
 	
 	RDEVICE.Statistic->RenderDUMP_DT_Render.End();
 	m_frame_rendered.store(RDEVICE.dwFrame, std::memory_order_release);
+}
+
+bool CDetailManager::GetVisibleBounds(Fbox& bounds)
+{
+    xrCriticalSectionGuard guard(m_mt_calc_guard);
+    if (m_frame_calc != RDEVICE.dwFrame || !m_visible_bounds.is_valid()) return false;
+    bounds = m_visible_bounds;
+    return true;
 }
 
 void __stdcall CDetailManager::MT_CALC()

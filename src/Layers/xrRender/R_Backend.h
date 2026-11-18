@@ -22,6 +22,9 @@
 #endif
 
 #include "fvf.h"
+#if defined(USE_DX11) && RENDER == R_R4
+#include "../xrRenderPC_R4/Dlss/TemporalShaders.h"
+#endif
 
 const u32 CULL_CCW = D3DCULL_CCW;
 const u32 CULL_CW = D3DCULL_CW;
@@ -142,7 +145,11 @@ public:
 #endif
 private:
 	// Render-targets
+#if defined(USE_DX11) && RENDER == R_R4
+    ID3DRenderTargetView* pRT[5];
+#else
 	ID3DRenderTargetView* pRT[4];
+#endif
 	ID3DDepthStencilView* pZB;
 
 	// Vertices/Indices/etc
@@ -158,6 +165,7 @@ private:
 	// Pixel/Vertex constants
 	ALIGN(16) R_constants constants;
 	R_constant_table* ctable;
+    u64 ctable_serial = 0;
 
 	// Shaders/State
 	ID3DState* state;
@@ -222,6 +230,15 @@ private:
 
 	void Invalidate();
 public:
+#if defined(USE_DX11) && RENDER == R_R4
+    friend bool gra_temporal::Bind(CBackend&, unsigned, unsigned, unsigned, bool);
+    friend void gra_temporal::Restore(CBackend&);
+    friend void gra_temporal::SetMatrix(CBackend&, R_constant*, const Fmatrix&);
+    ID3D11VertexShader* temporal_bound_vertex = nullptr;
+    ID3D11PixelShader* temporal_bound_pixel = nullptr;
+    void InvalidateAfterCommandList() { Invalidate(); }
+#endif
+
 	struct _stats
 	{
 		u32 polys;
@@ -298,6 +315,7 @@ public:
 
 	IC void set_Constants(R_constant_table* C);
 	IC void set_Constants(ref_ctable& C) { set_Constants(&*C); }
+    IC u64 get_ConstantsSerial() const { return ctable_serial; }
 
 	void set_Textures(STextureList* T);
 	IC void set_Textures(ref_texture_list& T) { set_Textures(&*T); }
@@ -379,6 +397,18 @@ public:
 	IC void set_Scissor(Irect* rect = NULL);
 
 	// constants
+#if defined(USE_DX11) && RENDER == R_R4
+    bool matches_native_particle_pass(const SPass& pass) const
+    {
+        return pass.vs && pass.ps && vs == pass.vs->vs && ps == pass.ps->ps && ctable == pass.constants._get() &&
+            !gs && !hs && !ds && !(pass.cs && pass.cs->sh);
+    }
+    bool matches_shadow_batch_pass(const SPass& pass) const
+    {
+        return pass.vs && pass.ps && vs == pass.vs->vs && ps == pass.ps->ps && ctable == pass.constants._get() &&
+            !gs && !hs && !ds && pass.state && state == pass.state->state;
+    }
+#endif
 	ICF R_constant* get_c(LPCSTR n)
 	{
 		if (ctable) return ctable->get(n);
@@ -392,9 +422,20 @@ public:
 	}
 
 	// constants - direct (fast)
+#if defined(USE_DX11) && RENDER == R_R4
+    ICF void set_c(R_constant* C, const Fmatrix& A) { if (C) gra_temporal::SetMatrix(*this, C, A); }
+    ICF void set_c_unjittered(LPCSTR name, const Fmatrix& value)
+    {
+        if (ctable) if (auto* constant = ctable->get(name)) constants.set(constant, value);
+    }
+#else
 	ICF void set_c(R_constant* C, const Fmatrix& A) { if (C) constants.set(C, A); }
+#endif
 	ICF void set_c(R_constant* C, const Fvector4& A) { if (C) constants.set(C, A); }
 	ICF void set_c(R_constant* C, float x, float y, float z, float w) { if (C) constants.set(C, x, y, z, w); }
+#ifdef USE_DX11
+    IC bool set_vertex_array_block(R_constant* constant, const Fvector4* data, u32 count);
+#endif
 	ICF void set_ca(R_constant* C, u32 e, const Fmatrix& A) { if (C) constants.seta(C, e, A); }
 	ICF void set_ca(R_constant* C, u32 e, const Fvector4& A) { if (C) constants.seta(C, e, A); }
 	ICF void set_ca(R_constant* C, u32 e, float x, float y, float z, float w)

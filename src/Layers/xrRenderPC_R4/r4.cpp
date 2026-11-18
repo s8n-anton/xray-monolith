@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "../xrRender/ParticlePositionProof.h"
 #include "r4.h"
 #include "../xrRender/fbasicvisual.h"
 #include "../../xrEngine/xr_object.h"
@@ -88,10 +89,6 @@ ShaderElement* CRender::rimp_select_sh_static(dxRender_Visual* pVisual, float cd
 		{
 			float sec_dist = _sqrt(cdist_sq) - pVisual->vis.sphere.R;
 			id = (sec_dist < ps_ssfx_terrain_quality.x * 10) ? SE_R2_NORMAL_HQ : SE_R2_NORMAL_LQ;
-			
-			// Very low shader variation
-			if (sec_dist > 240)
-				id = 3;
 		}
 		else
 		{
@@ -125,8 +122,10 @@ static class cl_pos_decompress_params : public R_constant_setup
 		float VertTan = -1.0f * tanf(deg2rad(Device.fFOV / 2.0f));
 		float HorzTan = - VertTan / Device.fASPECT;
 
-		RCache.set_c(C, HorzTan, VertTan, (2.0f * HorzTan) / (float)Device.dwWidth,
-		             (2.0f * VertTan) / (float)Device.dwHeight);
+		const float sx = 2.0f * HorzTan / RenderScreenWidth();
+		const float sy = 2.0f * VertTan / RenderScreenHeight();
+		const auto jitter = dlss::RasterJitter();
+		RCache.set_c(C, HorzTan + jitter.x * sx, VertTan + jitter.y * sy, sx, sy);
 	}
 } binder_pos_decompress_params;
 
@@ -134,8 +133,8 @@ static class cl_pos_decompress_params2 : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
-		RCache.set_c(C, (float)Device.dwWidth, (float)Device.dwHeight, 1.0f / (float)Device.dwWidth,
-		             1.0f / (float)Device.dwHeight);
+		RCache.set_c(C, float(RenderScreenWidth()), float(RenderScreenHeight()), 1.0f / RenderScreenWidth(),
+		             1.0f / RenderScreenHeight());
 	}
 } binder_pos_decompress_params2;
 
@@ -540,7 +539,7 @@ void CRender::create()
 	GMBase.initialize();
 	FluidManager.Initialize(70, 70, 70);
 	//	FluidManager.Initialize( 100, 100, 100 );
-	FluidManager.SetScreenSize(Device.dwWidth, Device.dwHeight);
+	FluidManager.SetScreenSize(dlss::RenderWidth(), dlss::RenderHeight());
 
 	Device.ModelDefferClear = xr_make_delegate(Models, &CModelPool::DeleteQueuedDeffer);
 }
@@ -589,7 +588,7 @@ void CRender::reset_end()
 	}
 	//-AVO
 
-	FluidManager.SetScreenSize(Device.dwWidth, Device.dwHeight);
+	FluidManager.SetScreenSize(dlss::RenderWidth(), dlss::RenderHeight());
 
 	// Set this flag true to skip the first render frame,
 	// that some data is not ready in the first frame (for example device camera position)
@@ -960,6 +959,107 @@ void CRender::addShaderOption(const char* name, const char* value)
 }
 
 
+#ifdef USE_DX11
+static bool static_draw_shader_safe(ID3DShaderReflection* reflection)
+{
+    D3D11_SHADER_DESC description{};
+    if (FAILED(reflection->GetDesc(&description)) || reflection->GetNumInterfaceSlots()) return false;
+    for (UINT i = 0; i < description.InputParameters; ++i)
+    {
+        D3D11_SIGNATURE_PARAMETER_DESC input{};
+        if (FAILED(reflection->GetInputParameterDesc(i, &input))) return false;
+        if (input.SystemValueType == D3D_NAME_VERTEX_ID || input.SystemValueType == D3D_NAME_PRIMITIVE_ID ||
+            input.SystemValueType == D3D_NAME_INSTANCE_ID) return false;
+    }
+    for (UINT i = 0; i < description.BoundResources; ++i)
+    {
+        D3D11_SHADER_INPUT_BIND_DESC resource{};
+        if (FAILED(reflection->GetResourceBindingDesc(i, &resource))) return false;
+        switch (resource.Type)
+        {
+        case D3D_SIT_CBUFFER: case D3D_SIT_TBUFFER: case D3D_SIT_TEXTURE: case D3D_SIT_SAMPLER:
+        case D3D_SIT_STRUCTURED: case D3D_SIT_BYTEADDRESS: break;
+        default: return false;
+        }
+    }
+    return true;
+}
+
+static bool shadow_depth_shader_safe(ID3DShaderReflection* reflection)
+{
+    if (!static_draw_shader_safe(reflection)) return false;
+    D3D11_SHADER_DESC desc{};
+    if (FAILED(reflection->GetDesc(&desc))) return false;
+    for (UINT i = 0; i < desc.BoundResources; ++i)
+    {
+        D3D11_SHADER_INPUT_BIND_DESC resource{};
+        if (FAILED(reflection->GetResourceBindingDesc(i, &resource)) || resource.Type != D3D_SIT_CBUFFER)
+            return false; // No textures, samplers, UAVs or externally mutable buffers.
+    }
+    for (UINT i = 0; i < desc.ConstantBuffers; ++i)
+    {
+        auto* buffer = reflection->GetConstantBufferByIndex(i);
+        D3D11_SHADER_BUFFER_DESC info{};
+        if (FAILED(buffer->GetDesc(&info))) return false;
+        for (UINT j = 0; j < info.Variables; ++j)
+        {
+            D3D11_SHADER_VARIABLE_DESC variable{};
+            if (FAILED(buffer->GetVariableByIndex(j)->GetDesc(&variable))) return false;
+            if ((variable.uFlags & D3D_SVF_USED) && xr_strcmp(variable.Name, "m_WVP")) return false;
+        }
+    }
+    return true;
+}
+
+static u32 tree_shadow_inputs(ID3DShaderReflection* reflection)
+{
+    if (!static_draw_shader_safe(reflection)) return 0;
+    D3D11_SHADER_DESC desc{};
+    if (FAILED(reflection->GetDesc(&desc))) return 0;
+    u32 mask = 0;
+    for (UINT i = 0; i < desc.InputParameters; ++i)
+    {
+        D3D11_SIGNATURE_PARAMETER_DESC input{};
+        if (FAILED(reflection->GetInputParameterDesc(i, &input)) || input.SystemValueType != D3D_NAME_UNDEFINED || input.SemanticIndex) return 0;
+        if (!_stricmp(input.SemanticName, "POSITION")) mask |= 1;
+        else if (!_stricmp(input.SemanticName, "TEXCOORD")) mask |= 2;
+        else return 0;
+    }
+    return (mask & 1) ? mask : 0;
+}
+
+static bool tree_shadow_batch_safe(ID3DShaderReflection* reflection)
+{
+    if (tree_shadow_inputs(reflection) != 1) return false;
+    D3D11_SHADER_DESC desc{};
+    if (FAILED(reflection->GetDesc(&desc))) return false;
+    for (UINT i = 0; i < desc.BoundResources; ++i)
+    {
+        D3D11_SHADER_INPUT_BIND_DESC resource{};
+        if (FAILED(reflection->GetResourceBindingDesc(i, &resource)) || resource.Type != D3D_SIT_CBUFFER) return false;
+    }
+    static const char* allowed[] = {"m_xform", "m_xform_v", "m_VP", "m_V", "m_P", "consts",
+        "wave", "wind", "prev_wave", "prev_wind", "wind_params", "ssfx_wsetup_trees",
+        "ssfx_wind_anim", "ssfx_wind_anim_prev", "c_scale", "c_bias", "c_sun", "timers", "eye_position"};
+    for (UINT i = 0; i < desc.ConstantBuffers; ++i)
+    {
+        auto* buffer = reflection->GetConstantBufferByIndex(i);
+        D3D11_SHADER_BUFFER_DESC info{};
+        if (FAILED(buffer->GetDesc(&info))) return false;
+        for (UINT j = 0; j < info.Variables; ++j)
+        {
+            D3D11_SHADER_VARIABLE_DESC variable{};
+            if (FAILED(buffer->GetVariableByIndex(j)->GetDesc(&variable))) return false;
+            if (!(variable.uFlags & D3D_SVF_USED)) continue;
+            bool known = false;
+            for (const char* name : allowed) known |= !xr_strcmp(name, variable.Name);
+            if (!known) return false;
+        }
+    }
+    return true;
+}
+
+#endif
 template <typename T>
 static HRESULT create_shader(
 	LPCSTR const pTarget,
@@ -996,13 +1096,20 @@ static HRESULT create_shader(
 	u32 const buffer_size,
 	LPCSTR const file_name,
 	void*& result,
-	bool const disasm
+	bool const disasm,
+    LPCSTR shader_name, const void* source, u32 source_size, const D3D_SHADER_MACRO* defines, u32 flags, LPCSTR entry
 )
 {
 	HRESULT _result = E_FAIL;
 	if (pTarget[0] == 'p')
 	{
 		SPS* sps_result = (SPS*)result;
+#ifdef USE_DX11
+        sps_result->static_draw_safe = false;
+        sps_result->shadow_batch_safe = false;
+        sps_result->shadow_depth_cache_safe = false;
+        ++sps_result->shadow_shader_revision;
+#endif
 #ifdef USE_DX11
 		_result = HW.pDevice->CreatePixelShader(buffer, buffer_size, 0, &sps_result->ps);
 #else // #ifdef USE_DX11
@@ -1029,6 +1136,13 @@ static HRESULT create_shader(
 		{
 			//	Let constant table parse it's data
 			sps_result->constants.parse(pReflection, RC_dest_pixel);
+#ifdef USE_DX11
+            sps_result->static_draw_safe = static_draw_shader_safe(pReflection);
+            sps_result->shadow_depth_cache_safe = shadow_depth_shader_safe(pReflection);
+            D3D11_SHADER_DESC desc{};
+            sps_result->shadow_batch_safe = sps_result->shadow_depth_cache_safe &&
+                SUCCEEDED(pReflection->GetDesc(&desc)) && desc.InputParameters == 0;
+#endif
 
 			_RELEASE(pReflection);
 		}
@@ -1041,6 +1155,14 @@ static HRESULT create_shader(
 	else if (pTarget[0] == 'v')
 	{
 		SVS* svs_result = (SVS*)result;
+#ifdef USE_DX11
+        svs_result->static_draw_safe = false;
+        svs_result->particle_position_safe = false;
+        svs_result->tree_shadow_inputs = 0;
+        svs_result->tree_shadow_batch_safe = false;
+        svs_result->shadow_depth_cache_safe = false;
+        ++svs_result->shadow_shader_revision;
+#endif
 #ifdef USE_DX11
 		_result = HW.pDevice->CreateVertexShader(buffer, buffer_size, 0, &svs_result->vs);
 #else // #ifdef USE_DX11
@@ -1079,6 +1201,52 @@ static HRESULT create_shader(
 
 			//	Let constant table parse it's data
 			svs_result->constants.parse(pReflection, RC_dest_vertex);
+#ifdef USE_DX11
+            svs_result->static_draw_safe = static_draw_shader_safe(pReflection);
+            svs_result->shadow_depth_cache_safe = shadow_depth_shader_safe(pReflection);
+            svs_result->tree_shadow_inputs = tree_shadow_inputs(pReflection);
+            svs_result->tree_shadow_batch_safe = tree_shadow_batch_safe(pReflection);
+            if (strstr(file_name, "particle") && svs_result->static_draw_safe)
+            {
+                D3D11_SHADER_DESC desc{}; pReflection->GetDesc(&desc);
+                unsigned input = ~0u, output = ~0u;
+                for (unsigned i = 0; i < desc.InputParameters; ++i)
+                {
+                    D3D11_SIGNATURE_PARAMETER_DESC p{}; pReflection->GetInputParameterDesc(i, &p);
+                    if (!_stricmp(p.SemanticName, "POSITION") && !p.SemanticIndex) input = p.Register;
+                }
+                for (unsigned i = 0; i < desc.OutputParameters; ++i)
+                {
+                    D3D11_SIGNATURE_PARAMETER_DESC p{}; pReflection->GetOutputParameterDesc(i, &p);
+                    if (p.SystemValueType == D3D_NAME_POSITION) output = p.Register;
+                }
+                ID3DBlob* assembly = nullptr;
+                if (input != ~0u && output != ~0u && SUCCEEDED(D3DDisassemble(buffer, buffer_size, 0, nullptr, &assembly)))
+                {
+                    for (unsigned i = 0; i < desc.ConstantBuffers && !svs_result->particle_position_safe; ++i)
+                    {
+                        auto* cb = pReflection->GetConstantBufferByIndex(i);
+                        D3D11_SHADER_BUFFER_DESC bd{}; cb->GetDesc(&bd);
+                        D3D11_SHADER_INPUT_BIND_DESC binding{};
+                        if (FAILED(pReflection->GetResourceBindingDescByName(bd.Name, &binding))) continue;
+                        for (unsigned j = 0; j < bd.Variables; ++j)
+                        {
+                            auto* variable = cb->GetVariableByIndex(j);
+                            D3D11_SHADER_VARIABLE_DESC vd{}; variable->GetDesc(&vd);
+                            D3D11_SHADER_TYPE_DESC td{}; variable->GetType()->GetDesc(&td);
+                            if ((strcmp(vd.Name, "m_VP") && strcmp(vd.Name, "m_WVP")) || vd.Size != 64 ||
+                                td.Class != D3D_SVC_MATRIX_ROWS || td.Rows != 4 || td.Columns != 4 || td.Elements) continue;
+                            if (particle_position_dp4(static_cast<const char*>(assembly->GetBufferPointer()), input, output, binding.BindPoint, vd.StartOffset / 16))
+                            {
+                                svs_result->particle_position_safe = true;
+                                svs_result->particle_uses_vp = !strcmp(vd.Name, "m_VP");
+                            }
+                        }
+                    }
+                    assembly->Release();
+                }
+            }
+#endif
 
 			_RELEASE(pReflection);
 		}
@@ -1179,6 +1347,10 @@ static HRESULT create_shader(
 		NODEFAULT;
 	}
 
+    if (SUCCEEDED(_result) && (pTarget[0] == 'v' || pTarget[0] == 'p'))
+        gra_temporal::Register(shader_name, pTarget, entry, source, source_size, defines, flags,
+            pTarget[0] == 'v' ? static_cast<ID3D11DeviceChild*>(static_cast<SVS*>(result)->vs) :
+                static_cast<ID3D11DeviceChild*>(static_cast<SPS*>(result)->ps), buffer, buffer_size);
 	if (disasm)
 	{
 		ID3DBlob* disasm = 0;
@@ -1937,7 +2109,7 @@ HRESULT CRender::shader_compile(
 				pTarget = "vs_4_0";
 			else if (HW.FeatureLevel == D3D_FEATURE_LEVEL_10_1)
 				pTarget = "vs_4_1";
-			else if (HW.FeatureLevel == D3D_FEATURE_LEVEL_11_0)
+			else if (HW.FeatureLevel >= D3D_FEATURE_LEVEL_11_0)
 				pTarget = "vs_5_0";
 		}
 		else if ('p' == pTarget[0])
@@ -1946,7 +2118,7 @@ HRESULT CRender::shader_compile(
 				pTarget = "ps_4_0";
 			else if (HW.FeatureLevel == D3D_FEATURE_LEVEL_10_1)
 				pTarget = "ps_4_1";
-			else if (HW.FeatureLevel == D3D_FEATURE_LEVEL_11_0)
+			else if (HW.FeatureLevel >= D3D_FEATURE_LEVEL_11_0)
 				pTarget = "ps_5_0";
 		}
 		else if ('g' == pTarget[0])
@@ -1955,12 +2127,12 @@ HRESULT CRender::shader_compile(
 				pTarget = "gs_4_0";
 			else if (HW.FeatureLevel == D3D_FEATURE_LEVEL_10_1)
 				pTarget = "gs_4_1";
-			else if (HW.FeatureLevel == D3D_FEATURE_LEVEL_11_0)
+			else if (HW.FeatureLevel >= D3D_FEATURE_LEVEL_11_0)
 				pTarget = "gs_5_0";
 		}
 		else if ('c' == pTarget[0])
 		{
-			if (HW.FeatureLevel == D3D_FEATURE_LEVEL_11_0)
+			if (HW.FeatureLevel >= D3D_FEATURE_LEVEL_11_0)
 				pTarget = "cs_5_0";
 		}
 	}
@@ -2021,7 +2193,8 @@ HRESULT CRender::shader_compile(
 
 					if (real_crc == crc)
 					{
-						_result = create_shader(pTarget, (DWORD*)file->pointer(), file->elapsed(), file_name, result, o.disasm);
+						_result = create_shader(pTarget, (DWORD*)file->pointer(), file->elapsed(), file_name, result, o.disasm,
+                            name, pSrcData, SrcDataLen, defines, Flags, pFunctionName);
 					}
 				}
 				else
@@ -2039,7 +2212,8 @@ HRESULT CRender::shader_compile(
 
 			if (real_crc == crc)
 			{
-				_result = create_shader(pTarget, (DWORD*)file->pointer(), file->elapsed(), file_name, result, o.disasm);
+				_result = create_shader(pTarget, (DWORD*)file->pointer(), file->elapsed(), file_name, result, o.disasm,
+                    name, pSrcData, SrcDataLen, defines, Flags, pFunctionName);
 			}
 		}
 		file->close();
@@ -2076,7 +2250,7 @@ HRESULT CRender::shader_compile(
 			FS.w_close(file);
 
 			_result = create_shader(pTarget, (DWORD*)pShaderBuf->GetBufferPointer(), (u32)pShaderBuf->GetBufferSize(),
-			                        file_name, result, o.disasm);
+			                        file_name, result, o.disasm, name, pSrcData, SrcDataLen, defines, Flags, pFunctionName);
 		}
 		else
 		{

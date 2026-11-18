@@ -165,6 +165,10 @@ public:
 	xr_vector<ID3DVertexBuffer*> nVB, xVB;
 	xr_vector<ID3DIndexBuffer*> nIB, xIB;
 	xr_vector<dxRender_Visual*> Visuals;
+    xr_vector<xr_vector<std::array<u8, 20>>> levelTreeVBData;
+    u32 levelTreeVBBytes = 0;
+    xr_vector<xr_vector<u16>> levelShadowIBData;
+    xr_vector<xr_vector<u16>> levelIBData; // Temporary immutable batch input, released after visuals load.
 	CPSLibrary PSLibrary;
 
 	CDetailManager* Details;
@@ -225,7 +229,9 @@ public:
 	void render_menu();
 	void render_rain();
 
-	void render_sun_cascade(u32 cascade_ind);
+	xr_vector<ISpatialShared> sun_query_results[3];
+	void prepare_sun_cascade(u32 cascade_ind, const Fmatrix& inverse);
+	void render_sun_cascade(u32 cascade_ind, const xr_vector<ISpatialShared>* prepared = nullptr, u64 revision = 0);
 	void init_cacades();
 	void render_sun_cascades();
 

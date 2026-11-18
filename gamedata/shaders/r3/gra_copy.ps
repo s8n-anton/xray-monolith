@@ -1,0 +1,10 @@
+Texture2D<float4> gra_image;
+SamplerState gra_sampler;
+cbuffer GRA_Encode : register(b0) { float4 gra_encode; };
+
+float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
+{
+    float4 color = gra_image.SampleLevel(gra_sampler, uv, 0);
+    color.rgb = pow(max(color.rgb, 0), gra_encode.xxx);
+    return color;
+}

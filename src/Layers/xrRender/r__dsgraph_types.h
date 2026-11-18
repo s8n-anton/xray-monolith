@@ -138,6 +138,12 @@ namespace R_dsgraph
 
 	struct RenderPacket
 	{
+#if defined(USE_DX11) && RENDER == R_R4
+        const SPass* source_pass = nullptr;
+        void* static_batch = nullptr;
+        u32 static_first_index = 0;
+        u32 shadow_ticket = 0;
+#endif
 		// Sorting key
         RenderPacketSortKey sortKey;
 
@@ -167,6 +173,9 @@ namespace R_dsgraph
 
         RenderPacket(const DSGraphItem<u32, false>& _item, const SPass& pass) : item(_item)
         {
+            #if defined(USE_DX11) && RENDER == R_R4
+            source_pass = &pass;
+#endif
             // Extract resource pointers from shader pass (previously used as map keys)
 #if defined(USE_DX10) || defined(USE_DX11)
             pVS = &*pass.vs;
@@ -241,6 +250,11 @@ namespace R_dsgraph
 		RenderQueueArray mapDynamicPasses;
 
 		mapDSGraphItems<float, false> mapHUD;
+#ifdef USE_DX11
+        mapDSGraphItems<float, true> mapHUDNativeUi;
+        mapDSGraphItems<float, true> mapGraWorldLasers, mapGraHudLasers;
+        bool hasNativeHudAttachments = false;
+#endif
 		mapSorted<float, true, false, false, false> mapHUDSorted;
 
 		mapDSGraphItems<float, false> mapLOD;
@@ -313,9 +327,17 @@ namespace R_dsgraph
 		template<bool free = true>
 		IC void clear_hud()
 		{
+#ifdef USE_DX11
+			hasNativeHudAttachments = false;
+#endif
 			if constexpr (free)
 			{
 				mapHUD.clear_and_free();
+#ifdef USE_DX11
+                mapHUDNativeUi.clear_and_free();
+                mapGraWorldLasers.clear_and_free();
+                mapGraHudLasers.clear_and_free();
+#endif
 				mapHUDSorted.Wmark.clear_and_free();
 				mapHUDSorted.Emissive.clear_and_free();
 				mapHUDSorted.Sorted.clear_and_free();
@@ -334,6 +356,11 @@ namespace R_dsgraph
 			else
 			{
 				mapHUD.clear();
+#ifdef USE_DX11
+                mapHUDNativeUi.clear();
+                mapGraWorldLasers.clear();
+                mapGraHudLasers.clear();
+#endif
 				mapHUDSorted.Wmark.clear();
 				mapHUDSorted.Emissive.clear();
 				mapHUDSorted.Sorted.clear();
