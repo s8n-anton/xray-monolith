@@ -509,16 +509,16 @@ void CCameraManager::ApplyDevice(float _viewport_near)
 	Device.fASPECT = m_cam_info.fAspect;
 	//--#SM+# Begin-- +SecondVP+
 	// Recalculate scene FOV for SecondVP frame
-	if (Device.m_SecondViewport.IsSVPFrame())
+	Device.m_SecondViewport.isCamReady = false;
+	if (Device.m_SecondViewport.IsSVPFrame() && g_pGamePersistent && g_pGamePersistent->m_pGShaderConstants)
 	{
-		// For the second viewport, set FOV from HUD shader constants
-		Device.fFOV = g_pGamePersistent->m_pGShaderConstants->hud_params.y;
-
-		// Mark the second viewport camera as ready
-		Device.m_SecondViewport.isCamReady = true;
+		const float scopeFov = g_pGamePersistent->m_pGShaderConstants->hud_params.y;
+		if (scopeFov > EPS && scopeFov < 180.f)
+		{
+			Device.fFOV = scopeFov;
+			Device.m_SecondViewport.isCamReady = true;
+		}
 	}
-	else
-		Device.m_SecondViewport.isCamReady = false;
 
 	Device.mProject.build_projection(deg2rad(Device.fFOV), m_cam_info.fAspect, _viewport_near, m_cam_info.fFar);
 	Device.mProjectHud.build_projection(deg2rad(psHUD_FOV * 83.f), Device.fASPECT, R_VIEWPORT_NEAR, m_cam_info.fFar);
