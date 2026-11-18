@@ -482,7 +482,7 @@ void dxRenderDeviceRender::End()
 	}
 # endif
 
-	if (!Device.m_SecondViewport.IsSVPFrame() && !Device.m_SecondViewport.isCamReady) {
+	if (Device.true_pip_on || (!Device.m_SecondViewport.IsSVPFrame() && !Device.m_SecondViewport.isCamReady)) {
 		frame_pacing::BeforePresent();
 		frame_pacing::AfterPresent(HW.m_pSwapChain->Present(present_interval, present_flags) == S_OK);
 	}

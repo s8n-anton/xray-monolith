@@ -135,6 +135,36 @@ void CTexture::surface_set(ID3DBaseTexture* surf)
 	}
 }
 
+#if defined(USE_DX11)
+void CTexture::alias_shader_view(CTexture* source)
+{
+    wait_for_loading();
+    ID3DBaseTexture* surface = source ? source->surface_get() : nullptr;
+    ID3DShaderResourceView* view = surface ? source->get_SRView() : nullptr;
+    alias_shader_view(surface, view);
+    _RELEASE(surface);
+}
+
+void CTexture::alias_shader_view(ID3DBaseTexture* surface, ID3DShaderResourceView* view)
+{
+    wait_for_loading();
+    if (pSurface == surface && m_pSRView == view && flags.bUser)
+        return;
+
+    if (surface)
+        surface->AddRef();
+    if (view)
+        view->AddRef();
+
+    // The alias owns both references independently of the render target.
+    _RELEASE(m_pSRView);
+    _RELEASE(pSurface);
+    pSurface = surface;
+    m_pSRView = view;
+    flags.bUser = true;
+}
+#endif
+
 ID3DBaseTexture* CTexture::surface_get()
 {
 	while (flags.bLoading)

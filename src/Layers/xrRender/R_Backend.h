@@ -228,7 +228,6 @@ private:
 	CMatrix*						matrices	[8	];	// matrices are supported only for FFP
 #endif
 
-	void Invalidate();
 public:
 #if defined(USE_DX11) && RENDER == R_R4
     friend bool gra_temporal::Bind(CBackend&, unsigned, unsigned, unsigned, bool);
@@ -239,6 +238,7 @@ public:
     void InvalidateAfterCommandList() { Invalidate(); }
 #endif
 
+	void Invalidate(); // pip: SetActive needs a full cache reset per viewport (was private)
 	struct _stats
 	{
 		u32 polys;

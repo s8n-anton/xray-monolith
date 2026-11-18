@@ -1431,4 +1431,22 @@
 	<string id="ui_mm_modded_exes_optimizations_unstable_text">
 		<text>Опции ниже нестабильны и приводят к багам и вылетам, включать их не рекомендуется</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_local_exposure">
+		<text>Автоэкспозиция прицела</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_local_exposure_desc">
+		<text>Использовать экспозицию по изображению внутри линзы. Если выключено, используется экспозиция основной камеры.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_cull_ssa">
+		<text>Отсечение мелких объектов</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_cull_ssa_desc">
+		<text>Чем выше значение, тем больше мелких или далёких объектов пропускается при рендере прицела. 0 отключает оптимизацию.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_cull">
+		<text>Отсечение за пределами обзора прицела</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_cull_desc">
+		<text>Пропускать геометрию вне поля зрения камеры прицела. Отключите для проверки пропадающей геометрии.</text>
+	</string>
 </string_table>

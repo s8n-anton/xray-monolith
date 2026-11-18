@@ -46,6 +46,10 @@ public:
 	//	void								Apply			(u32 dwStage);
 
 	void surface_set(ID3DBaseTexture* surf);
+#if defined(USE_DX11)
+	void alias_shader_view(CTexture* source);
+	void alias_shader_view(ID3DBaseTexture* surface, ID3DShaderResourceView* view);
+#endif
 	ID3DBaseTexture* surface_get();
 
 	IC BOOL isUser() { return flags.bUser; }

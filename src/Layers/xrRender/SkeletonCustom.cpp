@@ -470,7 +470,7 @@ const Fvector4* CKinematics::RenderPalette(u32 count, bool previous)
     if (count > initialized) { source.resize(count); rows.resize(count * 3); }
     for (u32 bone = 0; bone < count; ++bone)
     {
-        const Fmatrix& m = previous ? bone_instances[bone].mRenderTransform_prev : bone_instances[bone].mRenderTransform;
+        const Fmatrix& m = previous ? bone_instances[bone].mRenderTransform_prev[Device.m_SecondViewport.m_render_pass_is_svp ? 1 : 0] : bone_instances[bone].mRenderTransform;
         if (bone < initialized && !memcmp(&source[bone], &m, sizeof(m))) continue;
         source[bone] = m;
         Fvector4* packed = rows.data() + bone * 3;

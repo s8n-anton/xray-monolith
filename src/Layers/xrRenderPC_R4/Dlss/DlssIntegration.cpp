@@ -184,16 +184,16 @@ void ReleaseTargets()
 }
 
 void ShutdownDevice() { ReleaseTargets(); gra_temporal::Shutdown(); backend.Shutdown(); }
-unsigned RenderWidth() { return renderSize.Valid() ? renderSize.width : Device.dwWidth; }
-unsigned RenderHeight() { return renderSize.Valid() ? renderSize.height : Device.dwHeight; }
-bool Configured() { return configured; }
-bool Active() { return configured && inScene && mainView && (useFsr ? fsrBackend.Ready() : backend.Ready()); }
-bool TemporalScene() { return configured && inScene && mainView; }
-bool UsesFsr() { return useFsr && configured; }
+unsigned RenderWidth() { return !Device.m_SecondViewport.m_render_pass_is_svp && renderSize.Valid() ? renderSize.width : Device.dwWidth; }
+unsigned RenderHeight() { return !Device.m_SecondViewport.m_render_pass_is_svp && renderSize.Valid() ? renderSize.height : Device.dwHeight; }
+bool Configured() { return configured && !Device.m_SecondViewport.m_render_pass_is_svp; }
+bool Active() { return Configured() && inScene && mainView && (useFsr ? fsrBackend.Ready() : backend.Ready()); }
+bool TemporalScene() { return Configured() && inScene && mainView; }
+bool UsesFsr() { return useFsr && Configured(); }
 bool LinearColor() { return UsesFsr() && !RImplementation.o.dx11_hdr10; }
-Offset RasterJitter() { return rasterJitter; }
+Offset RasterJitter() { return Configured() ? rasterJitter : Offset{}; }
 Offset PreviousRasterJitter() { return previousJitter; }
-ID3DDepthStencilView* SceneDepth() { return inScene && configured ? sceneDepthView.Get() : HW.pBaseZB; }
+ID3DDepthStencilView* SceneDepth() { return inScene && Configured() ? sceneDepthView.Get() : HW.pBaseZB; }
 ID3D11Texture2D* SceneDepthTexture() { return sceneDepth.Get(); }
 ID3D11Texture2D* Output() { return useFsr ? fsrBackend.Output() : backend.Output(); }
 
@@ -240,6 +240,12 @@ void EndScene(bool invalidateHistory)
     inScene = mainView = false;
     rasterJitter = {};
     if (invalidateHistory) { ResetHistory(); jitterIndex = 0; haveCamera = false; previousJitter = {}; }
+}
+
+void InvalidateHistory()
+{
+    ResetHistory();
+    previousJitter = {};
 }
 
 void TraceEvaluations(unsigned count) { traceEvaluations = count; }

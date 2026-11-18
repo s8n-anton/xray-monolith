@@ -13,6 +13,28 @@ extern float r_ssaGLOD_start, r_ssaGLOD_end;
 
 void CRender::Calculate()
 {
+	// Publish renderer capability even at hip so the camera can choose the
+	// correct path before Calculate runs on the first frame entering ADS.
+#if defined(USE_DX11) && RENDER == R_R4
+	static const bool hasScopeShaders = FS.exist("$game_shaders$", "r3\\scope_common.h")
+		&& FS.exist("$game_shaders$", "r3\\scope_3dss_common.h")
+		&& FS.exist("$game_shaders$", "r3\\scope_color_write.ps");
+	Device.true_pip_supported = hasScopeShaders && !o.dx10_msaa;
+	if (scope_svp_enabled && !hasScopeShaders)
+	{
+		static const bool logged = []()
+		{
+			Msg("! [GRA PiP] Missing 3DSS lens shaders, using stock scopes");
+			return true;
+		}();
+		(void)logged;
+	}
+	Device.true_pip_on = Device.true_pip_supported && scope_svp_enabled && Device.m_SecondViewport.IsSVPActive();
+#else
+	Device.true_pip_supported = false;
+	Device.true_pip_on = false;
+#endif
+
 	// Transfer to global space to avoid deep pointer access
 	IRender_Target* T = getTarget();
 	float fov_factor = _sqr(90.f / Device.fFOV);
