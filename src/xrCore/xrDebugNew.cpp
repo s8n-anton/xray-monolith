@@ -130,6 +130,14 @@ void xrDebug::gather_info(const char* expression, const char* description, const
 {
 	if (!expression)
 		expression = "<no expression>";
+	if (file && (file[0] == '\\' || file[0] == '/' || (file[0] && file[1] == ':')))
+	{
+		const char* source = strstr(file, "\\src\\");
+		if (!source)
+			source = strstr(file, "/src/");
+		if (source)
+			file = source + 1;
+	}
 	LPSTR buffer_base = assertion_info;
 	LPSTR buffer = assertion_info;
 	int assertion_size = (int)assertion_info_size;
