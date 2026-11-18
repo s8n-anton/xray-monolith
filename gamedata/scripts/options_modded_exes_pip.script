@@ -59,6 +59,8 @@ local _full = page {
 		step = 0.5,
 	},
 	list_bool { id = "r__svp_cull" },
+	list_bool { id = "r__svp_cull_grass" },
+	list_bool { id = "r__svp_skip_grass" },
 
 	line {},
 

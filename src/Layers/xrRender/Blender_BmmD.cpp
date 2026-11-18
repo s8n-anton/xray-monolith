@@ -216,6 +216,7 @@ void CBlender_BmmD::Compile(CBlender_Compile& C)
 	// codepath is the same, only the shaders differ
 	// ***only pixel shaders differ***
 	C.SH->flags.isLandscape = FALSE;
+	C.SH->flags.keepInScope = TRUE;
 	string256 mask;
 	strconcat(sizeof(mask), mask, C.L_textures[0].c_str(), "_mask");
 	bool z_prepass = ps_r2_ls_flags.test(R2FLAG_TERRAIN_PREPASS);

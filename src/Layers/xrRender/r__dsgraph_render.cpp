@@ -81,6 +81,19 @@ ICF float svp_ssa(float ssa) { return s_svp_lod_on ? ssa * s_svp_ssa_scale : ssa
 // coverage, 0 = off, armed only for the SVP gbuffer pass
 static float s_svp_ssa_cull = 0.f;
 
+template <typename Item>
+static bool svp_ssa_reject(const Item& item)
+{
+	if (s_svp_ssa_cull <= 0.f || item.pMatrix || !(item.ssa < s_svp_ssa_cull)
+		|| (item.pSE && item.pSE->flags.keepInScope))
+		return false;
+
+	if (ps_r__svp_stats)
+		++svp_stats_ssa_culled;
+	svp_ledger_ssa_culled = 1;
+	return true;
+}
+
 // pip lod for the SVP weapon drain, the inline lod helpers stay reachable from the drain's own TU
 float CDSGraphManager::svp_drain_lod(float ssa, float R) { return calcLOD(svp_ssa(ssa), R); }
 
@@ -113,7 +126,8 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 	for (auto& item : graph)
 	{
 		if (svp_cull_reject(item.pVisual, item.pMatrix)) { if (ps_r__svp_stats) ++svp_stats_cull_reject; continue; } // pip skip off-cone SVP geometry
-		if (s_svp_ssa_cull > 0.f && !item.pMatrix && item.ssa < s_svp_ssa_cull) { if (ps_r__svp_stats) ++svp_stats_ssa_culled; if (!svp_ledger_ssa_culled) svp_ledger_ssa_culled = 1; continue; } // pip skip tiny STATIC clutter only (null matrix), never dynamic NPCs/items (matrix carriers)
+		if (svp_ssa_reject(item))
+			continue;
 		dxRender_Visual* V = item.pVisual;
 		VERIFY(V && V->shader._get());
 		RCache.set_Element(item.pSE);
@@ -279,7 +293,8 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
         for (auto& packet : queue)
         {
             if (svp_cull_reject(packet.item.pVisual, packet.item.pMatrix)) { if (ps_r__svp_stats) ++svp_stats_cull_reject; continue; } // pip skip off-cone SVP geometry
-            if (s_svp_ssa_cull > 0.f && !packet.item.pMatrix && packet.item.ssa < s_svp_ssa_cull) { if (ps_r__svp_stats) ++svp_stats_ssa_culled; if (!svp_ledger_ssa_culled) svp_ledger_ssa_culled = 1; continue; } // pip skip tiny STATIC clutter only (null matrix), never dynamic NPCs/items (matrix carriers)
+            if (svp_ssa_reject(packet.item))
+                continue;
             #if defined(USE_DX11) && RENDER == R_R4
             const float packet_lod = calcLOD(packet.item.ssa, packet.item.pVisual->vis.sphere.R);
             auto* mesh = packet.item.pVisual->Type == MT_NORMAL ? static_cast<Fvisual*>(packet.item.pVisual) : nullptr;

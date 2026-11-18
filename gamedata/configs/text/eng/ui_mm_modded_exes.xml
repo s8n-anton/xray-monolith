@@ -350,6 +350,18 @@
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_cull_desc">
 		<text>Skip geometry outside the scope camera's view. Turn off to check for missing geometry in the lens.</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_cull_grass">
+		<text>Grass Frustum Culling</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_cull_grass_desc">
+		<text>Render grass inside the scope camera's view cone only.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_skip_grass">
+		<text>Skip Grass in Scope</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_skip_grass_desc">
+		<text>Disable the grass and detail pass inside the scope. Grass in the main view is unaffected.</text>
+	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__scope_debug">
 		<text>Scope Debug Overlay (r__scope_debug)</text>
 	</string>

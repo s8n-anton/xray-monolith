@@ -1449,4 +1449,16 @@
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_cull_desc">
 		<text>Пропускать геометрию вне поля зрения камеры прицела. Отключите для проверки пропадающей геометрии.</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_cull_grass">
+		<text>Отсечение травы за пределами обзора прицела</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_cull_grass_desc">
+		<text>Рисовать траву только внутри поля зрения камеры прицела.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_skip_grass">
+		<text>Отключить траву в прицеле</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_skip_grass_desc">
+		<text>Пропускать проход травы и мелких деталей внутри линзы. Трава в основном кадре сохраняется.</text>
+	</string>
 </string_table>

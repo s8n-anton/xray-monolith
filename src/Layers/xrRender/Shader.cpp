@@ -114,6 +114,7 @@ ShaderElement::ShaderElement()
 	flags.bDistort = FALSE;
 	flags.bWmark = FALSE;
 	flags.bLandscape = FALSE;
+	flags.keepInScope = FALSE;
 	
 	// SSS Custom rendering
 	flags.isLandscape = FALSE;
@@ -135,6 +136,7 @@ BOOL ShaderElement::equal(ShaderElement& S)
 	if (flags.iScopeLense != S.flags.iScopeLense) return FALSE;		//  Redotix99: for 3D Shader Based Scopes
 
 	if (flags.bLandscape != S.flags.bLandscape) return FALSE;
+	if (flags.keepInScope != S.flags.keepInScope) return FALSE;
 	if (flags.bWmark != S.flags.bWmark) return FALSE;
 	if (flags.bDistort != S.flags.bDistort) return FALSE;
 	if (passes.size() != S.passes.size()) return FALSE;
