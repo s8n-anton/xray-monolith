@@ -21,6 +21,7 @@ public:
     bool electronic_sensor_requested = false;
     bool electronic_sensor_active = false;
     bool electronic_sensor_visible = false;
+    bool electronic_sensor_reference_ready = false;
     u32 electronic_sensor_frame = 0;
     IC bool IsScopeRenderActive() const { return isActive || electronic_sensor_active; }
 	void SetSVPActive(bool bState);

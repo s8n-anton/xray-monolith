@@ -102,9 +102,10 @@ void CWeapon::UpdateSecondVP()
     const int image = int(ps_s3ds_param_3.x), panel = int(ps_s3ds_param_3.y);
     const bool screen_on = image == 1 ? ps_markswitch_current == 0 : image >= 2 && ps_markswitch_current < 2;
     sensor.electronic_sensor_frame = Device.dwFrame;
+    sensor.electronic_sensor_reference_ready = GetState() == eIdle || GetState() == eFire || GetState() == eFire2;
     sensor.electronic_sensor_requested = ps_r__svp_electronic_live && scope_svp_enabled &&
         Device.true_pip_supported && !IsZoomed() && (panel == 6 || panel == 8) && screen_on &&
-        pActor->cam_Active() == pActor->cam_FirstEye() && GetState() != eHidden && GetState() != eHiding && GetState() != eShowing;
+        pActor->cam_Active() == pActor->cam_FirstEye() && GetState() != eHidden;
 	if (!scope_svp_enabled)
 	{
 		// legacy fake-SVP, stock activation condition unchanged

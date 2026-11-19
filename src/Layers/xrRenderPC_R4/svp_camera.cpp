@@ -361,7 +361,8 @@ void svpCamera()
     {
         const float candidate = _max(0.01f, _min(analytic_ok ? ndc_height * 0.5f : panel_fraction, 1.5f));
         const float aim = g_pGamePersistent->m_pGShaderConstants->hud_params.x;
-        if (electronic_fraction <= 0.f && ((sensor_view && aim <= 0.001f) || aim > 0.999f))
+        if (electronic_fraction <= 0.f && params.electronic_sensor_reference_ready &&
+            ((sensor_view && aim <= 0.001f) || aim > 0.999f))
             electronic_fraction = candidate;
         panel_fraction = electronic_fraction > 0.f ? electronic_fraction : candidate;
     }
