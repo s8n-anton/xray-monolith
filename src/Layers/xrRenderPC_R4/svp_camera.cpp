@@ -347,20 +347,36 @@ void svpCamera()
 	extern int ps_r__svp_flat_window;
 	extern Fvector4 ps_s3ds_param_3;
 	const bool sensor_view = Device.m_SecondViewport.electronic_sensor_active;
-	const bool flat_window = !sensor_view && ps_r__svp_flat_window && (int)ps_s3ds_param_3.y == 8
-		&& Device.m_SecondViewport.svp_disc_px > 1.f;
+    const int panel_type = int(ps_s3ds_param_3.y);
+    const bool electronic_panel = ps_r__svp_electronic_live && ps_s3ds_param_3.x >= 0.5f &&
+        (panel_type == 6 || panel_type == 8);
+    float panel_fraction = params.svp_disc_px / float(Device.dwHeight);
+    // One reference per optic: moving the screen toward the eye must not change the sensor FOV.
+    static float electronic_fraction = 0.f;
+    static u32 electronic_epoch = 0;
+    if (!electronic_panel || electronic_epoch != params.svp_optic_epoch)
+        electronic_fraction = 0.f;
+    electronic_epoch = params.svp_optic_epoch;
+    if (electronic_panel)
+    {
+        const float candidate = _max(0.01f, _min(analytic_ok ? ndc_height * 0.5f : panel_fraction, 1.5f));
+        const float aim = g_pGamePersistent->m_pGShaderConstants->hud_params.x;
+        if (electronic_fraction <= 0.f && ((sensor_view && aim <= 0.001f) || aim > 0.999f))
+            electronic_fraction = candidate;
+        panel_fraction = electronic_fraction > 0.f ? electronic_fraction : candidate;
+    }
+	const bool flat_window = electronic_panel || (ps_r__svp_flat_window && panel_type == 8 && panel_fraction > 0.f);
 	auto window_fov = [&](float zdeg) {
-		const float p = _min(Device.m_SecondViewport.svp_disc_px / (float)Device.dwHeight, 1.5f);
+		const float p = _min(panel_fraction, 1.5f);
 		return 2.f * atanf(p * tanf(deg2rad(zdeg) * 0.5f));
 	};
-	if (sensor_view)
-        ratio_magnification = 1.f;
-	else if (flat_window)
+	if (flat_window)
 	{
 		// authored mag flat optics keep the clean optical mag, only the see-through panel takes the subtense ratio
 		if (!params.svp_authored_mag)
-			scope_magnification = fov_aim / window_fov(g_pGamePersistent->m_pGShaderConstants->hud_params.y > 1.f
-				? g_pGamePersistent->m_pGShaderConstants->hud_params.y : svp_fov);
+			scope_magnification = fov_aim / window_fov(electronic_panel ? zoom_src :
+                (g_pGamePersistent->m_pGShaderConstants->hud_params.y > 1.f
+                    ? g_pGamePersistent->m_pGShaderConstants->hud_params.y : svp_fov));
 		ratio_magnification = 1.f;
 	}
 	else
@@ -495,10 +511,9 @@ void svpCamera()
 			vFov = window_fov(fovp.y * yscale) / scope_magnification;
 		}
 		else
-			vFov = fov / scope_magnification;
+			vFov = (electronic_panel ? fov_aim : fov) / scope_magnification;
 	}
 
-	if (sensor_view) vFov = deg2rad(svp_fov);
 	auto near_plane = fNearPlane;
 	auto m_W_svpcam = params.eyepiece.m_W; // svpscope 1 places the camera on the eyepiece
 	// svpscope 2 renders the world from the entrance pupil, the eye slid up the optical

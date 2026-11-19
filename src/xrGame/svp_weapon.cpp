@@ -104,7 +104,7 @@ void CWeapon::UpdateSecondVP()
     sensor.electronic_sensor_frame = Device.dwFrame;
     sensor.electronic_sensor_requested = ps_r__svp_electronic_live && scope_svp_enabled &&
         Device.true_pip_supported && !IsZoomed() && (panel == 6 || panel == 8) && screen_on &&
-        pActor->cam_Active() == pActor->cam_FirstEye() && GetState() != eHidden && GetState() != eHiding;
+        pActor->cam_Active() == pActor->cam_FirstEye() && GetState() != eHidden && GetState() != eHiding && GetState() != eShowing;
 	if (!scope_svp_enabled)
 	{
 		// legacy fake-SVP, stock activation condition unchanged
