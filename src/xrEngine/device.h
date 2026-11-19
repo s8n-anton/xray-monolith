@@ -568,7 +568,7 @@ extern ENGINE_API CRenderDevice* DevicePtr;
 // svp_first = SVP pass drains before main (combine order), false = main first (gbuffer/wmark order)
 inline bool svp_clear_shared_list(bool svp_first)
 {
-	if (!(Device.true_pip_on && Device.m_SecondViewport.IsSVPActive())) return true;
+	if (!(Device.true_pip_on && Device.m_SecondViewport.IsScopeRenderActive())) return true;
 	return svp_first ? !Device.m_SecondViewport.m_render_pass_is_svp : Device.m_SecondViewport.m_render_pass_is_svp;
 }
 

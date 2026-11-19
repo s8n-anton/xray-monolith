@@ -170,9 +170,7 @@ void CWeapon::UpdateSecondVP()
 				? (scope_radius > 0.0 ? m_fRTZoomFactor / scope_scrollpower : m_fRTZoomFactor)
 				: CurrentZoomFactor(); // raise, hold the steady dialed magnification, no easing needed
         if (sensor.electronic_sensor_requested)
-            pub = m_zoom_params.m_bUseDynamicZoom
-                ? (scope_radius > 0.f ? m_fRTZoomFactor / scope_scrollpower : m_fRTZoomFactor)
-                : CurrentZoomFactor();
+            pub = GetElectronicSensorZoom();
 		vp.svp_zoom_pub = pub;
 		// config factors ride the 75 base and rescale to the live fov downstream, script
 		// authored factors already carry the user fov and pass through

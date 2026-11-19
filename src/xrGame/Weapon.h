@@ -420,7 +420,9 @@ protected:
 	CUIWindow* m_UIScope;
 
 private:
-	bool firstZoomDone;
+	bool firstZoomDone = false;
+	void InitializeZoomFactor(float power);
+	float GetElectronicSensorZoom();
 
 public:
 

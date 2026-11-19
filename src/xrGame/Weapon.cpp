@@ -1010,13 +1010,14 @@ void GetZoomData(const float scope_factor, const float zoom_step_count, const fl
 void newGetZoomDelta(const float scope_factor, float& delta, const float min_zoom_factor, float steps);
 extern BOOL useNewZoomDeltaAlgorithm;
 
-void NewGetZoomData(const float scope_factor, const float zoom_step_count, float& delta, float& min_zoom_factor, float zoom, float min_zoom, bool svp_base, bool authored_min = false)
+void NewGetZoomData(const float scope_factor, const float zoom_step_count, float& delta, float& min_zoom_factor, float zoom, float min_zoom, bool svp_base, bool authored_min = false, float optical_power = -1.f)
 {
 	// pip a true svp scope derives its floor in the authored 75 base, factor 100 renders 1x at any fov
 	float def_fov = svp_base ? SVP_ZOOM_BASE_FOV : float(g_fov);
 	float delta_factor_total = def_fov - scope_factor;
 	VERIFY(delta_factor_total > 0);
-	float loc_min_zoom_factor = ((atan(tan(def_fov * (0.5 * PI / 180)) / g_ironsights_factor) / (0.5 * PI / 180)) / 0.75f) * (scope_radius > 0.0 ? scope_scrollpower : 1);
+	const float power = optical_power > 0.f ? optical_power : (scope_radius > 0.f ? scope_scrollpower : 1.f);
+	float loc_min_zoom_factor = ((atan(tan(def_fov * (0.5 * PI / 180)) / g_ironsights_factor) / (0.5 * PI / 180)) / 0.75f) * power;
 
 	// pip authored magnifications carry their own floor, bypass the optical-model cap
 	if (authored_min || min_zoom < loc_min_zoom_factor) {
@@ -2123,6 +2124,31 @@ float CWeapon::CurrentZoomFactor()
 	return m_zoom_params.m_fScopeZoomFactor;
 };
 
+// Both the first live screen and ADS must start at the same dialed zoom.
+void CWeapon::InitializeZoomFactor(float power)
+{
+    if (firstZoomDone) return;
+    firstZoomDone = true;
+    if (!m_zoom_params.m_bUseDynamicZoom) return;
+
+    float delta, min_zoom_factor;
+    if (zoomFlags.test(NEW_ZOOM))
+        NewGetZoomData(m_zoom_params.m_fScopeZoomFactor * power, m_zoom_params.m_fZoomStepCount,
+            delta, min_zoom_factor, GetZoomFactor() * power, m_zoom_params.m_fMinBaseZoomFactor,
+            SvpDetentBase(), m_zoom_params.m_bSvpAuthoredMin, power);
+    else
+        GetZoomData(m_zoom_params.m_fScopeZoomFactor * power, m_zoom_params.m_fZoomStepCount,
+            m_zoom_params.m_fMinBaseZoomFactor, delta, min_zoom_factor);
+    m_fRTZoomFactor = min_zoom_factor;
+}
+
+float CWeapon::GetElectronicSensorZoom()
+{
+    const float power = SDS_Radius(m_zoomtype == 1) > 0.f ? scope_scrollpower : 1.f;
+    InitializeZoomFactor(power);
+    return m_zoom_params.m_bUseDynamicZoom ? m_fRTZoomFactor / power : CurrentZoomFactor();
+}
+
 void CWeapon::OnZoomIn()
 {
     //////////
@@ -2138,22 +2164,7 @@ void CWeapon::OnZoomIn()
     
 	m_zoom_params.m_bIsZoomModeNow = true;
 
-	if (!firstZoomDone) {
-		firstZoomDone = true;
-
-		if (m_zoom_params.m_bUseDynamicZoom) {
-			float delta, min_zoom_factor;
-			float power = scope_radius > 0.0 ? scope_scrollpower : 1;
-			
-			if (zoomFlags.test(NEW_ZOOM)) {
-				NewGetZoomData(m_zoom_params.m_fScopeZoomFactor * power, m_zoom_params.m_fZoomStepCount, delta, min_zoom_factor, GetZoomFactor() * power, m_zoom_params.m_fMinBaseZoomFactor, SvpDetentBase(), m_zoom_params.m_bSvpAuthoredMin);
-			} else {
-				GetZoomData(m_zoom_params.m_fScopeZoomFactor * power, m_zoom_params.m_fZoomStepCount, m_zoom_params.m_fMinBaseZoomFactor, delta, min_zoom_factor);
-			}
-			
-			m_fRTZoomFactor = min_zoom_factor;
-		}
-	}
+	InitializeZoomFactor(scope_radius > 0.f ? scope_scrollpower : 1.f);
 
 	//Msg("m_fRTZoomFactor %f, scope_scrollpower %f", m_fRTZoomFactor, scope_scrollpower);
 
