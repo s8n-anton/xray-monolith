@@ -168,6 +168,30 @@ void CRenderTarget::PrepareFsrColor(ref_rt& destination)
     DrawNativeScreenQuad(s_dlss_copy->E[3], float(dlss::RenderWidth()), float(dlss::RenderHeight()));
 }
 
+// The electronic screen has its own changing image, independent of world motion.
+void CRenderTarget::phase_3DSSReticle_temporal()
+{
+    extern Fvector4 ps_s3ds_param_3;
+    extern int ps_markswitch_current;
+    thermal_overlay_ready = false;
+    if (!dlss::Active() || ps_s3ds_param_3.x < 1.5f || ps_markswitch_current >= 2)
+    {
+        phase_3DSSReticle();
+        return;
+    }
+    if (!rt_gra_thermal_overlay)
+        rt_gra_thermal_overlay.create("$user$gra_thermal_overlay", dlss::RenderWidth(), dlss::RenderHeight(), D3DFMT_A16B16G16R16F);
+    const float clear[4]{};
+    HW.pContext->ClearRenderTargetView(rt_gra_thermal_overlay->pRT, clear);
+    std::swap(rt_Generic_0, rt_gra_thermal_overlay);
+    rendering_thermal_overlay = true;
+    phase_3DSSReticle();
+    rendering_thermal_overlay = false;
+    std::swap(rt_Generic_0, rt_gra_thermal_overlay);
+    thermal_overlay_ready = true;
+    u_setrt(rt_Generic_0, nullptr, nullptr, dlss::SceneDepth());
+}
+
 void CRenderTarget::phase_dlss_postprocess()
 {
     if (!dlss::Configured())
@@ -264,6 +288,18 @@ void CRenderTarget::phase_dlss_postprocess()
 	// A normal weapon/device must not trigger an additional native depth pass.
 	if (g_hud && g_hud->RenderActiveItemUIQuery())
 		RImplementation.r_dsgraph_render_hud_ui();
+
+    if (thermal_overlay_ready)
+    {
+        u_setrt(rt_dlss_post_source, nullptr, nullptr, nullptr);
+        RCache.set_CullMode(CULL_NONE);
+        RCache.set_Stencil(FALSE);
+        RCache.set_ColorWriteEnable();
+        RCache.set_Element(s_dlss_copy->E[4]);
+        RCache.set_c("gra_encode", 1.f, 0, 0, 0);
+        DrawNativeScreenQuad(s_dlss_copy->E[4], w, h);
+        thermal_overlay_ready = false;
+    }
 
 	if (ps_r2_mask_control.x > 0)
 	{

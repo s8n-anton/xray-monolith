@@ -527,7 +527,7 @@ void CRenderTarget::phase_combine()
 
 	if (scope_3D_fake_enabled)
 	{
-		phase_3DSSReticle(); // Redotix99: for 3D Shader Based Scopes
+		phase_3DSSReticle_temporal(); // Redotix99: for 3D Shader Based Scopes
 	}
 
 	//Compute blur textures
