@@ -261,7 +261,7 @@ void CSector::traverse(CFrustum &&F, CDSGraphManager& DM)
 		}
 
 		// Cull by HOM (slower algo)
-		if ((DM.i_options & CDSGraphManager::VQ_HOM) && !RImplementation.HOM.visible(*P))
+		if (!DM.i_extra_view && (DM.i_options & CDSGraphManager::VQ_HOM) && !RImplementation.HOM.visible(*P))
 		{
 			if (dbg)
 				++dbg->portals_rejected_hom;

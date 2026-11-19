@@ -452,7 +452,7 @@ static class s3ds_param_1 : public R_constant_setup
 		// the crescent swing envelope runs only when g_svp_crescent is on, off (default) the 3DSS
 		// exit-pupil value passes through raw so a non-crescent pip scope stays stock 3DSS faithful
 		float z = ps_s3ds_param_1.z;
-		const bool scoped = Device.true_pip_on && Device.m_SecondViewport.IsSVPActive();
+		const bool scoped = Device.true_pip_on && Device.m_SecondViewport.IsScopeRenderActive();
 		if (g_svp_crescent && scoped && z > 0.001f)
 		{
 			// aggressiveness tracks absolute magnification, loose at 1x and snug at high power
@@ -489,7 +489,7 @@ static class s3ds_param_2 : public R_constant_setup
 		// hip fire keeps the authored payload, zoom_factor + see-through scopes stay bit-exact
 		float w = ps_s3ds_param_2.w;
 		const bool see_through = (int(ps_s3ds_param_4.w) & (1 << 2)) != 0;
-		if (ps_r__svp_clean_optics && Device.true_pip_on && Device.m_SecondViewport.IsSVPActive()
+		if (ps_r__svp_clean_optics && Device.true_pip_on && Device.m_SecondViewport.IsScopeRenderActive()
 			&& ps_s3ds_param_3.x <= 1.5f && !see_through)
 		{
 			// only a genuine mas payload renormalizes, a clean zoom factor stays bit-exact for
@@ -970,7 +970,7 @@ static class dev_param_8 : public R_constant_setup
 // pip sss weapon dof while scoped rides r__svp_wpn_dof, 0 zeroes the constants
 static bool svp_wpn_dof_off()
 {
-	return !ps_r__svp_wpn_dof && Device.true_pip_on && Device.m_SecondViewport.IsSVPActive();
+	return !ps_r__svp_wpn_dof && Device.true_pip_on && Device.m_SecondViewport.IsScopeRenderActive();
 }
 
 static class ssfx_wpn_dof_1 : public R_constant_setup

@@ -1509,4 +1509,10 @@
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_skip_grass_desc">
 		<text>Пропускать проход травы и мелких деталей внутри линзы. Трава в основном кадре сохраняется.</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_electronic_live">
+		<text>Камера электронного прицела от бедра</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_electronic_live_desc">
+		<text>Показывать на видимых экранах тепловизионных и ночных прицелов изображение с камеры прибора вне прицеливания. Требуется включённый Picture in Picture. Дополнительная отрисовка мира может снизить FPS. По умолчанию выключено.</text>
+	</string>
 </string_table>

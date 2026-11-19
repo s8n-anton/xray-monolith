@@ -148,7 +148,7 @@ void CRenderTarget::phase_ssfx_taa()
 	// main pass only, stamp taa alpha 1 over the scope footprint so the resolve keeps the svp
 	// viewport taa there instead of smearing on the near-zero hud motion vectors
 	if (ps_r__svp_taa_mask && Device.true_pip_on && !Device.m_SecondViewport.m_render_pass_is_svp
-		&& this == RImplementation.TargetMain && Device.m_SecondViewport.IsSVPActive()
+		&& this == RImplementation.TargetMain && Device.m_SecondViewport.IsScopeRenderActive()
 		&& !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty())
 	{
 		EnsureScopeShaders();

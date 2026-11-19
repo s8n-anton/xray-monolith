@@ -17,6 +17,12 @@ public:
 	bool isCamReady; // Oeaa aioiaiinoe eaia?u (FOV, iiceoey, e o.i) e ?aiaa?o aoi?iai au?ii?oa
 
 	IC bool IsSVPActive() { return isActive; }
+    // Render-only activity must not enable ADS sensitivity, camera effects or ballistic zeroing.
+    bool electronic_sensor_requested = false;
+    bool electronic_sensor_active = false;
+    bool electronic_sensor_visible = false;
+    u32 electronic_sensor_frame = 0;
+    IC bool IsScopeRenderActive() const { return isActive || electronic_sensor_active; }
 	void SetSVPActive(bool bState);
 	bool    IsSVPFrame();
 

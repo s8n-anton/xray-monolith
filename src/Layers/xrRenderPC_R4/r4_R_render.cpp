@@ -180,7 +180,24 @@ void CRender::Render()
 		HW.pContext->ClearDepthStencilView(dlss::SceneDepth(), D3D_CLEAR_DEPTH, 1.0f, 0);
 	}*/
 
-    GMBase.traverse(RImplementation.pLastSector, ViewBase, Device.vCameraPosition, Device.mFullTransform);
+    Fmatrix capture_transform = Device.mFullTransform;
+    GMBase.i_extra_view = Device.m_SecondViewport.electronic_sensor_active;
+    if (GMBase.i_extra_view)
+    {
+        // Collect both views. Each pass still clips draws with its own projection.
+        Fvector axis = Device.m_SecondViewport.eyepiece.m_W.k;
+        axis.normalize_safe();
+        float alignment = axis.dotproduct(Device.vCameraDirection);
+        clamp(alignment, -1.f, 1.f);
+        float fov, aspect, near_plane, far_plane;
+        Device.mProject.decompose_projection(fov, aspect, near_plane, far_plane);
+        const float main_half = atanf(sqrtf(1.f / _sqr(Device.mProject._11) + 1.f / _sqr(Device.mProject._22)));
+        const float half = _min(deg2rad(89.f), _max(main_half, acosf(alignment) + deg2rad(50.f)));
+        Fmatrix projection; projection.build_projection(half * 2.f, 1.f, near_plane, far_plane);
+        capture_transform.mul(projection, Device.mView);
+        ViewBase.CreateFromCamera(capture_transform);
+    }
+    GMBase.traverse(RImplementation.pLastSector, ViewBase, Device.vCameraPosition, capture_transform);
     GMBase.r_dsgraph_capture_static();
     GMBase.r_dsgraph_capture_dynamic();
 
@@ -193,11 +210,12 @@ void CRender::Render()
 			vp.dbg_eyepiece_r = vp.eyepiece.radius;
 			vp.dbg_objective_r = vp.objective.radius;
 		}
-		if (!(Device.true_pip_on && vp.IsSVPActive()))
+		if (!(Device.true_pip_on && vp.IsScopeRenderActive()))
 		{
 			vp.dbg_eyepiece_r = 0.f;
 			vp.dbg_objective_r = 0.f;
 		}
+		vp.electronic_sensor_visible = false;
 		vp.eyepiece.radius = 0;
 		vp.objective.radius = 0;
 	}
@@ -206,18 +224,21 @@ void CRender::Render()
 	Device.m_SecondViewport.dual_accum = nullptr;
 	// pip double-pass, the captured graph renders once for the main viewport and, when a scope drives
 	// the SVP, a second time into TargetSVP, true_pip off keeps the single stock main pass
-	bool svp = Device.true_pip_on && Device.m_SecondViewport.IsSVPActive();
+	bool svp = Device.true_pip_on && Device.m_SecondViewport.IsScopeRenderActive();
 	// pip lock the adaptive SVP size at ADS-in (svp false -> true) from the disc learned on the last aim, so the
 	// target is sized once per aim and never resized mid-ADS (the live disc keeps learning for next time)
 	static bool s_prev_svp = false;
+	static bool s_prev_sensor = false;
+	const bool sensor_edge = Device.m_SecondViewport.electronic_sensor_active != s_prev_sensor;
+	s_prev_sensor = Device.m_SecondViewport.electronic_sensor_active;
 	static u32 s_disc_epoch = 0;
 	// an optic swap while aimed re-locks from the re-learned disc so the target resizes once for the
 	// new optic, the ads-in edge still owns the first lock
 	const bool disc_swap = (svp && Device.m_SecondViewport.svp_optic_epoch != s_disc_epoch);
-	if ((svp && !s_prev_svp) || disc_swap)
+	if ((svp && (!s_prev_svp || sensor_edge)) || disc_swap)
 		Device.m_SecondViewport.svp_disc_applied = Device.m_SecondViewport.svp_disc_px;
 	s_disc_epoch = Device.m_SecondViewport.svp_optic_epoch;
-	const bool svp_edge = (svp != s_prev_svp);
+	const bool svp_edge = (svp != s_prev_svp) || sensor_edge;
 	s_prev_svp = svp;
 	// pip allocate the SVP target before the main pass derives the camera into it (lazy, only while a
 	// PiP scope is aimed, never when off)
@@ -255,7 +276,7 @@ void CRender::Render()
 			{
 				s_ns_ms = Device.dwTimeGlobal;
 				PipMsg("[SVP-STATE] zoomed hud without an svp pass, active=%d target=%d",
-					(int)Device.m_SecondViewport.IsSVPActive(), TargetSVP ? 1 : 0);
+					(int)Device.m_SecondViewport.IsScopeRenderActive(), TargetSVP ? 1 : 0);
 			}
 		}
 	}
@@ -277,7 +298,7 @@ void CRender::Render()
 				genf, (ps_dev_param_8.x - genf) * 10.f,
 				floorf(ps_dev_param_8.y) / 10.f, gain_off, 10.f * gain_off,
 				floorf(ps_dev_param_8.z) / 100.f, ps_r2_nightvision,
-				(int)(Device.true_pip_on && Device.m_SecondViewport.IsSVPActive()),
+				(int)(Device.true_pip_on && Device.m_SecondViewport.IsScopeRenderActive()),
 				g_pGamePersistent ? g_pGamePersistent->m_pGShaderConstants->hud_params.x : 0.f,
 				ps_dev_param_7.x, ps_dev_param_7.y, ps_dev_param_7.z, ps_dev_param_7.w);
 		}
@@ -410,7 +431,7 @@ void CRender::renderGBuffer(bool clearGraph)
 	//  Redotix99: for 3D Shader Based Scopes
 	// legacy fallback, main view only, skip under true PiP where the fakescope consumer is excluded
 	if (scope_3D_fake_enabled && Target == TargetMain
-		&& !(Device.true_pip_on && Device.m_SecondViewport.IsSVPActive()))
+		&& !(Device.true_pip_on && Device.m_SecondViewport.IsScopeRenderActive()))
 	{
 		ID3D11Resource* zbuffer_res;
 		dlss::SceneDepth()->GetResource(&zbuffer_res);

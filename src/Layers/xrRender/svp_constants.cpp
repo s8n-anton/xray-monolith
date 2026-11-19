@@ -127,7 +127,7 @@ static class shader_scope_params : public R_constant_setup
 			const float mx = k * r * ((g_pip_scope_max_mag > 0.01f) ? g_pip_scope_max_mag : g_pip_scope_magnification);
 			// w = -2 is the true-PiP sentinel, the legacy Lua writes -1 so patched shaders gate on
 			// w < -1.5 and stay inert at svpscope 0
-			RCache.set_c(C, cur, mn, mx, Device.m_SecondViewport.IsSVPActive() ? -2.f : ps_shader_scope_params.w);
+			RCache.set_c(C, cur, mn, mx, Device.m_SecondViewport.IsScopeRenderActive() ? -2.f : ps_shader_scope_params.w);
 		}
 		else
 #endif

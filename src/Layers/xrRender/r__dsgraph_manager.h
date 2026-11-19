@@ -15,6 +15,7 @@ public:
 	};
 
 	R_dsgraph::DynamicSceneRgraph RGraph;
+	bool i_extra_view = false; // Main-camera HOM cannot reject a separate sensor view.
 	u32										i_options;		// input:	culling options
 	u32										i_doptions;
 	Fvector									i_vBase;		// input:	"view" point

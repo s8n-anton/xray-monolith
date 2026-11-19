@@ -96,6 +96,15 @@ void CWeapon::UpdateSecondVP()
 		return;
 
 	CActor* pActor = smart_cast<CActor*>(H_Parent());
+    extern Fvector4 ps_s3ds_param_3;
+    extern int ps_markswitch_current;
+    auto& sensor = Device.m_SecondViewport;
+    const int image = int(ps_s3ds_param_3.x), panel = int(ps_s3ds_param_3.y);
+    const bool screen_on = image == 1 ? ps_markswitch_current == 0 : image >= 2 && ps_markswitch_current < 2;
+    sensor.electronic_sensor_frame = Device.dwFrame;
+    sensor.electronic_sensor_requested = ps_r__svp_electronic_live && scope_svp_enabled &&
+        Device.true_pip_supported && !IsZoomed() && (panel == 6 || panel == 8) && screen_on &&
+        pActor->cam_Active() == pActor->cam_FirstEye() && GetState() != eHidden && GetState() != eHiding;
 	if (!scope_svp_enabled)
 	{
 		// legacy fake-SVP, stock activation condition unchanged
@@ -160,6 +169,10 @@ void CWeapon::UpdateSecondVP()
 			pub = m_zoom_params.m_bUseDynamicZoom
 				? (scope_radius > 0.0 ? m_fRTZoomFactor / scope_scrollpower : m_fRTZoomFactor)
 				: CurrentZoomFactor(); // raise, hold the steady dialed magnification, no easing needed
+        if (sensor.electronic_sensor_requested)
+            pub = m_zoom_params.m_bUseDynamicZoom
+                ? (scope_radius > 0.f ? m_fRTZoomFactor / scope_scrollpower : m_fRTZoomFactor)
+                : CurrentZoomFactor();
 		vp.svp_zoom_pub = pub;
 		// config factors ride the 75 base and rescale to the live fov downstream, script
 		// authored factors already carry the user fov and pass through

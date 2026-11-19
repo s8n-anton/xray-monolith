@@ -272,7 +272,7 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 		RImplementation.apply_object(N.pObject);
 		RImplementation.apply_lmaterial();
 
-		RCache.set_c("scope_svp", (int)Device.m_SecondViewport.IsSVPActive());
+		RCache.set_c("scope_svp", (int)Device.m_SecondViewport.IsScopeRenderActive());
 		RCache.set_c("scope_debug", (int)scope_debug);
 		Fvector pt = {0, 0, 0};
 		Device.m_SecondViewport.eyepiece.m_W.transform(pt);
@@ -720,7 +720,7 @@ void CRenderTarget::phase_3DSSReticle()
 
 	// pip take the PiP path only when the active optic can drive the SVP, an optic that
 	// captures nothing falls through to the stock render_Reticle
-	const bool svp = Device.m_SecondViewport.IsSVPActive() && RImplementation.TargetSVP;
+	const bool svp = Device.m_SecondViewport.IsScopeRenderActive() && RImplementation.TargetSVP;
 	const bool has_lens = !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && Device.m_SecondViewport.eyepiece.radius > EPS;
 
 	// pip [SVP-RET] reticle pipeline diag, dumps the capture maps before the draws consume them

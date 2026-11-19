@@ -200,7 +200,7 @@ void CLight_DB::add_light(light* L)
 	// pip the fog-distance cull is a naked-eye heuristic, the scope sees far past it
 	float lim = g_pGamePersistent->Environment().CurrentEnv->fog_distance;
 	{
-		if (ps_r__svp_light_capture && Device.true_pip_on && Device.m_SecondViewport.IsSVPActive())
+		if (ps_r__svp_light_capture && Device.true_pip_on && Device.m_SecondViewport.IsScopeRenderActive())
 			lim = _max(lim, g_pGamePersistent->Environment().CurrentEnv->far_plane);
 	}
 	if (Device.vCameraPosition.distance_to_sqr(L->SpatialComponent->spatial.sphere.P) > _sqr(lim)) return;

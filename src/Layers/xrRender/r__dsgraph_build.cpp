@@ -77,7 +77,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 		{
 			extern float g_pip_scope_ratio;
 			extern float g_pip_scope_magnification;
-			if (ps_r__svp_npc_detail && Device.true_pip_on && Device.m_SecondViewport.IsSVPActive()
+			if (ps_r__svp_npc_detail && Device.true_pip_on && Device.m_SecondViewport.IsScopeRenderActive()
 				&& g_pip_scope_magnification > 1.f)
 			{
 				const float m = g_pip_scope_ratio * g_pip_scope_magnification;
@@ -101,7 +101,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
         {
             Fbox world_bb;
             world_bb.xform(pVisual->vis.box, *xform);
-            if (!RImplementation.HOM.visible(world_bb))
+            if (!i_extra_view && !RImplementation.HOM.visible(world_bb))
                 return;
         }
     }
@@ -114,7 +114,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 #if defined(USE_DX11) && RENDER == R_R4
 	// Pizza and 3DSS BaS tag the auxiliary glass as a legacy distortion material.
 	// During magnified ADS it must stay out of both the HUD and distortion queues.
-	if (Device.true_pip_on && Device.m_SecondViewport.IsSVPActive() && i_mask[CDSGraphManager::fl_hud])
+	if (Device.true_pip_on && Device.m_SecondViewport.IsScopeRenderActive() && i_mask[CDSGraphManager::fl_hud])
 	{
 		const auto* normal = pVisual->shader->E[0]._get();
 		if (normal && !normal->passes.empty() && normal->passes[0] && normal->passes[0]->ps)
@@ -131,7 +131,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 		// pip the weapon's own hud-mode heat haze paints its warp across the composited lens while
 		// scoped, drop just that, psi and controller filter overlays keep rendering
 		bool drop = false;
-		if (ps_r__svp_skip_hud_distort && Device.true_pip_on && Device.m_SecondViewport.IsSVPActive())
+		if (ps_r__svp_skip_hud_distort && Device.true_pip_on && Device.m_SecondViewport.IsScopeRenderActive())
 		{
 			IParticleCustom* pc = pVisual->dcast_ParticleCustom();
 			drop = pc && pc->GetHudMode() && pc->GetWeaponFX();
@@ -222,7 +222,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 			RGraph.mapReflexHUDSorted.emplace_back(distSQ, SSA, val_pObject, pVisual, xform, sh, i_mask[CDSGraphManager::fl_hud]);
 			return;
 		}
-		if (Device.m_SecondViewport.IsSVPActive())
+		if (Device.m_SecondViewport.IsScopeRenderActive())
 			return; // the SVP composite draws the whole lens, skip the back-glass / zwrite
 		// a fake / not-yet-active optic, fall through to the legacy ==1/==2 handling below
 	}
@@ -718,7 +718,7 @@ void CDSGraphManager::add_Static(IRenderVisual* piVisual, CFrustum& frustum, u32
 #if RENDER!=R_R1
 	if (i_mask[CDSGraphManager::fl_normal])//phase normal
 #endif
-		if (!RImplementation.HOM.visible(vis))
+		if (!i_extra_view && !RImplementation.HOM.visible(vis))
 			return;
 
 	// If we get here visual is visible or partially visible
@@ -841,7 +841,7 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 #if RENDER!=R_R1
 	if (i_mask[CDSGraphManager::fl_normal])//phase normal
 #endif
-		if (!RImplementation.HOM.visible(vis))
+		if (!i_extra_view && !RImplementation.HOM.visible(vis))
 			return;
 
 	// If we get here visual is visible in at least one frustum
@@ -907,7 +907,7 @@ void CDSGraphManager::add_leaf_Static(dxRender_Visual* pVisual)
 #if RENDER!=R_R1
 	if (i_mask[CDSGraphManager::fl_normal])//phase normal
 #endif
-		if (!RImplementation.HOM.visible(pVisual->vis))
+		if (!i_extra_view && !RImplementation.HOM.visible(pVisual->vis))
 			return;
 
 	// Visual is 100% visible - simply add it

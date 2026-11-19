@@ -1515,4 +1515,10 @@
 	<string id="ui_mm_modded_exes_optimizations_unstable_text">
 		<text>Options below are unstable and will lead to bugs and crashes, enabling them is not recommended</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_electronic_live">
+		<text>Live electronic sight screens outside aiming</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_electronic_live_desc">
+		<text>Render visible thermal and night-vision screens from the sight sensor while not aiming. Requires Picture in Picture. The additional world render can reduce FPS. Disabled by default.</text>
+	</string>
 </string_table>

@@ -346,13 +346,16 @@ void svpCamera()
 	// panel's angular subtense at the weapon zoom, magnification then tracks the stock look
 	extern int ps_r__svp_flat_window;
 	extern Fvector4 ps_s3ds_param_3;
-	const bool flat_window = ps_r__svp_flat_window && (int)ps_s3ds_param_3.y == 8
+	const bool sensor_view = Device.m_SecondViewport.electronic_sensor_active;
+	const bool flat_window = !sensor_view && ps_r__svp_flat_window && (int)ps_s3ds_param_3.y == 8
 		&& Device.m_SecondViewport.svp_disc_px > 1.f;
 	auto window_fov = [&](float zdeg) {
 		const float p = _min(Device.m_SecondViewport.svp_disc_px / (float)Device.dwHeight, 1.5f);
 		return 2.f * atanf(p * tanf(deg2rad(zdeg) * 0.5f));
 	};
-	if (flat_window)
+	if (sensor_view)
+        ratio_magnification = 1.f;
+	else if (flat_window)
 	{
 		// authored mag flat optics keep the clean optical mag, only the see-through panel takes the subtense ratio
 		if (!params.svp_authored_mag)
@@ -406,8 +409,11 @@ void svpCamera()
 		static float s_mag_ceiling = 0.f;
 		static u32 s_ceiling_frame = 0;
 		static u32 s_ceiling_epoch = 0;
-		if (Device.dwFrame != s_ceiling_frame + 1 || s_ceiling_epoch != params.svp_optic_epoch)
+		static bool s_ceiling_sensor = false;
+		if (Device.dwFrame != s_ceiling_frame + 1 || s_ceiling_epoch != params.svp_optic_epoch ||
+            s_ceiling_sensor != sensor_view)
             s_mag_ceiling = 0.f;
+		s_ceiling_sensor = sensor_view;
 		s_ceiling_epoch = params.svp_optic_epoch;
 		s_ceiling_frame = Device.dwFrame;
 		const float rot_c = g_pGamePersistent->m_pGShaderConstants->hud_params.x;
@@ -492,6 +498,7 @@ void svpCamera()
 			vFov = fov / scope_magnification;
 	}
 
+	if (sensor_view) vFov = deg2rad(svp_fov);
 	auto near_plane = fNearPlane;
 	auto m_W_svpcam = params.eyepiece.m_W; // svpscope 1 places the camera on the eyepiece
 	// svpscope 2 renders the world from the entrance pupil, the eye slid up the optical
@@ -543,10 +550,15 @@ void svpCamera()
 		}
 	}
 
+    if (sensor_view)
+    {
+        m_W_svpcam = params.objective.radius > EPS ? params.objective.m_W : params.eyepiece.m_W;
+        near_plane = 0.01f;
+    }
 	// pip roll_stabilize aligns the SVP camera up to the view up, dropping mount cant/flip
 	// (0 = raw mesh tilt)
 	extern int ps_r__svp_roll_stabilize;
-	if (ps_r__svp_roll_stabilize)
+	if (ps_r__svp_roll_stabilize && !sensor_view)
 	{
 		Fvector fwd, wup, right, up;
 		fwd.set(m_W_svpcam.k.x, m_W_svpcam.k.y, m_W_svpcam.k.z);
@@ -636,7 +648,7 @@ void svpCamera()
 		SvpCrashFrame cf;
 		cf.frame = Device.dwFrame;
 		cf.mode = scope_svp_enabled;
-		cf.active = vp.IsSVPActive();
+		cf.active = vp.IsScopeRenderActive();
 		cf.render_pass_is_svp = vp.m_render_pass_is_svp;
 		cf.hud_front_m = g_svp_hud_front_m;
 		cf.mag = vp.svp_mag;
@@ -1170,6 +1182,11 @@ void CRender::deriveScopeLens()
 			s_eyep_hold = m_W; s_eyep_holdr = radius; s_eyep_holdd = new_d; s_eyep_ok = true;
 		}
 
+        Fvector to_lens; to_lens.sub(m_W.c, Device.vCameraPosition);
+        Fvector4 clip; Device.mFullTransformHud.transform(clip, Fvector4().set(m_W.c.x, m_W.c.y, m_W.c.z, 1.f));
+        const float margin = radius * _abs(Device.mProjectHud._22);
+        p->electronic_sensor_visible = clip.w > EPS && m_W.k.dotproduct(to_lens) > EPS &&
+            _abs(clip.x) < clip.w + margin && _abs(clip.y) < clip.w + margin;
 		p->eyepiece.m_W = m_W;
 		p->eyepiece.radius = radius;
 

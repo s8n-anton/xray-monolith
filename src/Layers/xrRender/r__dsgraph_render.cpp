@@ -873,7 +873,7 @@ void CDSGraphManager::r_dsgraph_capture_lights()
 		CSector* sector = (CSector*)spatial->spatial.sector;
 		if (0 == sector) continue;
 
-		if (!RImplementation.HOM.visible(spatial->spatial.sphere)) continue;
+		if (!i_extra_view && !RImplementation.HOM.visible(spatial->spatial.sphere)) continue;
 
 		if ((spatial->spatial.type & STYPE_LIGHTSOURCE))
 		{
@@ -990,7 +990,7 @@ void CDSGraphManager::r_dsgraph_capture_dynamic(CObject* O, const xr_vector<ISpa
 				CSector* sector = (CSector*)spatial->spatial.sector;
 				if (0 == sector) continue;
 
-				if (i_mask[CDSGraphManager::fl_normal] && !RImplementation.HOM.visible(spatial->spatial.sphere))
+				if (i_mask[CDSGraphManager::fl_normal] && !i_extra_view && !RImplementation.HOM.visible(spatial->spatial.sphere))
 					continue;
 
 #if	RENDER==R_R1

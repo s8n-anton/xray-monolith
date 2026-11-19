@@ -308,7 +308,7 @@ void CRenderTarget::phase_dlss_postprocess()
 
     if (!graph.mapReflexHUDSorted.empty())
     {
-        if (nativeReflex && !(Device.m_SecondViewport.IsSVPActive() && Device.m_SecondViewport.svp_reflex_proxy_ok))
+        if (nativeReflex && !(Device.m_SecondViewport.IsScopeRenderActive() && Device.m_SecondViewport.svp_reflex_proxy_ok))
         {
             RCache.set_CullMode(CULL_CCW);
             RCache.set_Stencil(FALSE);
