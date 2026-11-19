@@ -427,6 +427,9 @@ public:
     bool reported_native_lasers = false; // One diagnostic per target lifetime.
 	ref_rt rt_dlss_post_source;
 	ref_rt rt_dlss_post_color;
+	ref_rt rt_gra_thermal_overlay;
+	bool thermal_overlay_ready = false;
+	bool rendering_thermal_overlay = false;
 	ref_texture t_dlss_output;
 	ref_shader s_postprocess_msaa;
 	ref_geom g_postprocess;
@@ -499,6 +502,7 @@ public:
 	void phase_nightvision();
 	void phase_fakescope(); //crookr
 	void phase_heatvision(); //--DSR-- HeatVision
+	void phase_3DSSReticle_temporal();
 	void phase_3DSSReticle(); // Redotix99: for 3D Shader Based Scopes
 	void phase_svp_capture(); // pip copy the SVP combined color into rt_secondVP for the lens to sample
 	bool svp_nearblur_pass(); // pip near-field defocus dispatch, true when it ran else the caller copies

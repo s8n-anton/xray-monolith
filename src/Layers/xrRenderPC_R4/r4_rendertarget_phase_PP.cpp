@@ -2,6 +2,7 @@
 #include "../../xrEngine/CustomHUD.h"
 #include "../../xrEngine/UnderFirePostprocess.h"
 #include "r4_rendertarget.h"
+#include "../../../gamedata/shaders/r3/scope_defines.h"
 
 void CRenderTarget::u_calc_tc_noise(Fvector2& p0, Fvector2& p1)
 {
@@ -168,6 +169,43 @@ void CRenderTarget::PrepareFsrColor(ref_rt& destination)
     DrawNativeScreenQuad(s_dlss_copy->E[3], float(dlss::RenderWidth()), float(dlss::RenderHeight()));
 }
 
+// The electronic screen has its own changing image, independent of world motion.
+void CRenderTarget::phase_3DSSReticle_temporal()
+{
+    extern Fvector4 ps_s3ds_param_3;
+    extern int ps_markswitch_current;
+    thermal_overlay_ready = false;
+    if (!dlss::Active() || ps_s3ds_param_3.x < 1.5f || ps_markswitch_current >= 2)
+    {
+        phase_3DSSReticle();
+        return;
+    }
+    if (!rt_gra_thermal_overlay)
+        rt_gra_thermal_overlay.create("$user$gra_thermal_overlay", dlss::RenderWidth(), dlss::RenderHeight(), D3DFMT_A16B16G16R16F);
+    const float clear[4]{};
+    HW.pContext->ClearRenderTargetView(rt_gra_thermal_overlay->pRT, clear);
+    std::swap(rt_Generic_0, rt_gra_thermal_overlay);
+    rendering_thermal_overlay = true;
+    phase_3DSSReticle();
+    // The image pass fills the aperture. Preserve opaque coverage after translucent lens layers.
+    if (Device.true_pip_on && !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty())
+    {
+        u_setrt(rt_Generic_0, nullptr, nullptr, dlss::SceneDepth());
+        RCache.set_CullMode(CULL_CCW);
+        RCache.set_Stencil(FALSE);
+        draw_scope(s_scope_color_write, []()
+        {
+            RCache.set_c("scope_phase", SCOPE_PHASE_JITTERFIX);
+            RCache.set_ColorWriteEnable(D3DCOLORWRITEENABLE_ALPHA);
+        });
+        RCache.set_ColorWriteEnable();
+    }
+    rendering_thermal_overlay = false;
+    std::swap(rt_Generic_0, rt_gra_thermal_overlay);
+    thermal_overlay_ready = true;
+    u_setrt(rt_Generic_0, nullptr, nullptr, dlss::SceneDepth());
+}
+
 void CRenderTarget::phase_dlss_postprocess()
 {
     if (!dlss::Configured())
@@ -210,6 +248,7 @@ void CRenderTarget::phase_dlss_postprocess()
             HW.pContext->ClearRenderTargetView(rt_gra_reactive->pRT, zero);
         }
     }
+	const bool nativeReflex = dlss::Active();
 	const bool dlssOutput = dlss::Evaluate(color, rt_gra_motion_resolved->pSurface, rt_gra_reactive->pSurface);
 	dlss::EndScene();
 	if (!dlss::Configured()) return;
@@ -257,7 +296,7 @@ void CRenderTarget::phase_dlss_postprocess()
     {
         if (!reported_native_lasers)
         {
-            Msg("[Upscaler] Lasers drawn after reconstruction: world=%u, HUD=%u",
+            Msg("[Upscaler] Lasers/reflex overlays drawn after reconstruction: world=%u, HUD=%u",
                 unsigned(graph.mapGraWorldLasers.size()), unsigned(graph.mapGraHudLasers.size()));
             reported_native_lasers = true;
         }
@@ -265,6 +304,18 @@ void CRenderTarget::phase_dlss_postprocess()
         RCache.set_Stencil(FALSE);
         RCache.set_ColorWriteEnable();
         RImplementation.GMBase.r_dsgraph_render_native_lasers();
+    }
+
+    if (!graph.mapReflexHUDSorted.empty())
+    {
+        if (nativeReflex && !(Device.m_SecondViewport.IsSVPActive() && Device.m_SecondViewport.svp_reflex_proxy_ok))
+        {
+            RCache.set_CullMode(CULL_CCW);
+            RCache.set_Stencil(FALSE);
+            RCache.set_ColorWriteEnable();
+            draw_reflex();
+        }
+        RImplementation.GMBase.RGraph.mapReflexHUDSorted.clear();
     }
 
 	// Only defer direct UI draws when wearable surfaces were found in this view.
@@ -285,6 +336,18 @@ void CRenderTarget::phase_dlss_postprocess()
 		RCache.set_CullMode(CULL_CCW);
 		RImplementation.GMBase.r_dsgraph_render_native_ui(renderHudUi);
 	}
+
+    if (thermal_overlay_ready)
+    {
+        u_setrt(rt_dlss_post_source, nullptr, nullptr, nullptr);
+        RCache.set_CullMode(CULL_NONE);
+        RCache.set_Stencil(FALSE);
+        RCache.set_ColorWriteEnable();
+        RCache.set_Element(s_dlss_copy->E[4]);
+        RCache.set_c("gra_encode", 1.f, 0, 0, 0);
+        DrawNativeScreenQuad(s_dlss_copy->E[4], w, h);
+        thermal_overlay_ready = false;
+    }
 
 	if (ps_r2_mask_control.x > 0)
 	{

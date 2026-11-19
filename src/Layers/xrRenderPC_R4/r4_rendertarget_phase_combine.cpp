@@ -588,7 +588,7 @@ void CRenderTarget::phase_combine()
 					|| !RImplementation.GMBase.RGraph.mapReflexHUDSorted.empty()
 					|| !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty()))))
 	{
-		phase_3DSSReticle(); // Redotix99 3D Shader Based Scopes / pip true-PiP lens composite
+		phase_3DSSReticle_temporal(); // Redotix99 3D Shader Based Scopes / pip true-PiP lens composite
 	}
 
 	// Compute blur textures, pip run it for the SVP too so the scope lens is anti-aliased like the main
@@ -740,13 +740,12 @@ void CRenderTarget::phase_combine()
 		phase_ssfx_taa();
 	}
 
-	// pip clear the scope capture maps at the main-pass tail after every consumer (lens composite,
-	// nvg split, taa mask stamp), unconditional of the taa path, frame-start clear covers staleness
+	// The upscaler's native pass still needs the reflex capture after this combine.
 	if (this == RImplementation.TargetMain)
 	{
 		RImplementation.GMBase.RGraph.mapScopeHUDSorted.clear();
 		RImplementation.GMBase.RGraph.mapScopeHUDObjective.clear();
-		RImplementation.GMBase.RGraph.mapReflexHUDSorted.clear();
+		if (!dlss::Configured()) RImplementation.GMBase.RGraph.mapReflexHUDSorted.clear();
 	}
 
 	if (ssfx_PrevPos_Requiered)

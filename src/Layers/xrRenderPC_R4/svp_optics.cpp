@@ -3,6 +3,7 @@
 #include "../xrRender/SkeletonX.h" // pip lens bone latch compensation for the skinned lens draws
 #include "../../xrEngine/igame_persistent.h" // pip env-driven eye pupil for the exit-pupil twilight dimming
 #include "../../xrEngine/environment.h"
+#include "Dlss/DlssIntegration.h"
 #if defined(USE_DX11)
 #include "../../../gamedata/shaders/r3/scope_defines.h" // SCOPE_PHASE_* (kept in sync with the shader)
 #endif
@@ -496,6 +497,8 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 // svp draws them through the entrance-pupil camera so a hybrid holo dot magnifies and tracks with the world
 void CRenderTarget::draw_reflex(bool svp)
 {
+	// The main HUD reticle follows reconstruction. Keep the magnifier proxy path intact.
+	if (!svp && dlss::Active()) return;
 	PIX_EVENT_F("RENDER_REFLEX_SIGHTS x%u", (u32)RImplementation.GMBase.RGraph.mapReflexHUDSorted.size());
 
 	Fmatrix FTold = Device.mFullTransform;
@@ -908,6 +911,7 @@ void CRenderTarget::phase_3DSSReticle()
 			{ PIX_EVENT(SCOPE_PHASE_LENS);    draw_scope(s_scope_color_write, []() { RCache.set_c("scope_phase", SCOPE_PHASE_LENS); }); }
 
 			// CUSTOM_DEPTH, let the scope override depth so DOF focuses on the lens image
+			if (!rendering_thermal_overlay)
 			{ PIX_EVENT(SCOPE_PHASE_CUSTOM_DEPTH);
 			u_setrt(RImplementation.Target->rt_Position, 0, 0, 0, RImplementation.Target->baseZB);
 			draw_scope(s_scope_depth_write, []() {

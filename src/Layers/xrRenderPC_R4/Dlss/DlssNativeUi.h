@@ -4,6 +4,12 @@
 
 namespace dlss
 {
+inline bool IsReflexOverlayShader(std::string_view name)
+{
+    return name.substr(0, sizeof("models_reflex_lens") - 1) == "models_reflex_lens" ||
+        name.substr(0, sizeof("models_reflex_reticle") - 1) == "models_reflex_reticle";
+}
+
 inline bool IsWearableScreenGlass(std::string_view name)
 {
     // WearableDevices draws its screen widgets directly, but its glass is a

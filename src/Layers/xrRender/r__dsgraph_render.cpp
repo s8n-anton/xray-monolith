@@ -570,12 +570,13 @@ void CDSGraphManager::r_dsgraph_extract_native_ui()
 
 void CDSGraphManager::r_dsgraph_extract_native_lasers()
 {
-    const auto isLaser = [](const auto& item)
+    const auto isNativeOverlay = [](const auto& item, bool hud)
     {
         for (const auto& pass : item.pSE->passes)
         {
             const char* name = pass->ps ? pass->ps->cName.c_str() : nullptr;
-            if (name && !strncmp(name, "models_laserbeam", sizeof("models_laserbeam") - 1))
+            if (name && (!strncmp(name, "models_laserbeam", sizeof("models_laserbeam") - 1) ||
+                (hud && dlss::IsReflexOverlayShader(name))))
                 return true;
         }
         return false;
@@ -583,10 +584,14 @@ void CDSGraphManager::r_dsgraph_extract_native_lasers()
 
     auto& hud = RGraph.mapHUDSorted;
     auto& world = RGraph.mapDynamicSorted;
-    dlss::ExtractNativeUi(hud.Sorted, RGraph.mapGraHudLasers, isLaser);
-    dlss::ExtractNativeUi(world.Sorted, RGraph.mapGraWorldLasers, isLaser);
+    // Keep reflex glass and its reticle out of world history and the distortion pass.
+    dlss::ExtractNativeUi(hud.Sorted, RGraph.mapGraHudLasers,
+        [&](const auto& item) { return isNativeOverlay(item, true); });
+    dlss::ExtractNativeUi(world.Sorted, RGraph.mapGraWorldLasers,
+        [&](const auto& item) { return isNativeOverlay(item, false); });
     dlss::RemoveNativeUiDuplicates(hud.Emissive, RGraph.mapGraHudLasers);
     dlss::RemoveNativeUiDuplicates(hud.Distort, RGraph.mapGraHudLasers);
+    dlss::RemoveNativeUiDuplicates(hud.Distort, RGraph.mapReflexHUDSorted);
     dlss::RemoveNativeUiDuplicates(world.Emissive, RGraph.mapGraWorldLasers);
     dlss::RemoveNativeUiDuplicates(world.Distort, RGraph.mapGraWorldLasers);
 }

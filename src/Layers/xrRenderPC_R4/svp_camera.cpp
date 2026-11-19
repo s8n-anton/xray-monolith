@@ -400,10 +400,15 @@ void svpCamera()
 	{
 		const Fvector4& fovp_c = g_pGamePersistent->m_pGShaderConstants->hud_fov_params;
 		const float fscale_c = rad2deg(fov_aim) / 75.f;
-		const float cfg_max = (fovp_c.x > EPS) ? fov_aim / deg2rad(fovp_c.x * 0.75f * fscale_c) : 0.f;
+		const float cfg_max = (fovp_c.x > EPS) ? fov_aim /
+            (flat_window && !params.svp_authored_mag ? window_fov(fovp_c.x)
+                : deg2rad(fovp_c.x * 0.75f * fscale_c)) : 0.f;
 		static float s_mag_ceiling = 0.f;
 		static u32 s_ceiling_frame = 0;
-		if (Device.dwFrame != s_ceiling_frame + 1) s_mag_ceiling = 0.f; // session gap drops the hold
+		static u32 s_ceiling_epoch = 0;
+		if (Device.dwFrame != s_ceiling_frame + 1 || s_ceiling_epoch != params.svp_optic_epoch)
+            s_mag_ceiling = 0.f;
+		s_ceiling_epoch = params.svp_optic_epoch;
 		s_ceiling_frame = Device.dwFrame;
 		const float rot_c = g_pGamePersistent->m_pGShaderConstants->hud_params.x;
 		if (cfg_max > EPS && rot_c > 0.999f) s_mag_ceiling = cfg_max; // latch the settled config max
