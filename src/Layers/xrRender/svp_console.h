@@ -7,6 +7,7 @@
 
 extern ECORE_API int scope_svp_enabled; // true PiP scope mode (0 off, 1 eyepiece, 2 objective)
 extern ECORE_API int ps_r__svp_electronic_live; // Independent electronic screen image outside ADS.
+extern ECORE_API int ps_r__svp_high_detail;
 extern ECORE_API int scope_debug; // scope debug overlay level
 extern ECORE_API int ps_r__3db_debug; // ballistics overlay level
 

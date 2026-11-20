@@ -1515,4 +1515,10 @@
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_electronic_live_desc">
 		<text>Показывать на видимых экранах тепловизионных и ночных прицелов изображение с камеры прибора вне прицеливания. Требуется включённый Picture in Picture. Дополнительная отрисовка мира может снизить FPS. По умолчанию выключено.</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_high_detail">
+		<text>Высокая детализация в PiP</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_high_detail_desc">
+		<text>Выбирать детализацию мира и травы по камере прицела. Может снизить FPS при прицеливании.</text>
+	</string>
 </string_table>

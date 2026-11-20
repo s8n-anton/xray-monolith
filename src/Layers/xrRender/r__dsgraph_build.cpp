@@ -397,7 +397,7 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
 	}
 
 	float distSQ;
-	float SSA = CalcSSA(distSQ, pVisual->vis.sphere.P, pVisual);
+	float SSA = CalcSSA(distSQ, pVisual->vis.sphere.P, pVisual) * i_static_ssa_scale;
     Flags16& flags = pVisual->flags;
     ShaderElement* sh_d = &*pVisual->shader->E[4];
     if (!(flags.test(IRenderVisualFlags::eIgnoreOptimization) || (sh_d && sh_d->flags.bEmissive)))
@@ -439,7 +439,7 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
 		RGraph.mapStaticSorted.Distort.emplace_back(distSQ, SSA, nullptr, pVisual, &Fidentity, sh_d, false);
 
 	// Select shader
-	ShaderElement* sh = RImplementation.rimp_select_sh_static(pVisual, distSQ);
+	ShaderElement* sh = RImplementation.rimp_select_sh_static(pVisual, distSQ / i_static_ssa_scale);
 
 	if (0 == sh)
 		return;
@@ -712,7 +712,7 @@ void CDSGraphManager::add_Static(IRenderVisual* piVisual, CFrustum& frustum, u32
 	if (fcvNone == VIS)
 		return;
 
-	if (R4FullDetailRejectStatic(pVisual, i_mask[CDSGraphManager::fl_normal]))
+	if (i_static_ssa_scale <= 1.f && R4FullDetailRejectStatic(pVisual, i_mask[CDSGraphManager::fl_normal]))
 		return;
 
 #if RENDER!=R_R1
@@ -741,7 +741,7 @@ void CDSGraphManager::add_Static(IRenderVisual* piVisual, CFrustum& frustum, u32
 	{
 		FLOD* pV = (FLOD*)pVisual;
 		float D;
-		float ssa = CalcSSA(D, pV->vis.sphere.P, pV) * pV->lod_factor;
+		float ssa = CalcSSA(D, pV->vis.sphere.P, pV) * pV->lod_factor * i_static_ssa_scale;
 
 		if (ssa < r_ssaLOD_A)
 		{
@@ -835,7 +835,7 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 	if (!anyVisible)
 		return;
 
-	if (R4FullDetailRejectStatic(pVisual, i_mask[CDSGraphManager::fl_normal]))
+	if (i_static_ssa_scale <= 1.f && R4FullDetailRejectStatic(pVisual, i_mask[CDSGraphManager::fl_normal]))
 		return;
 
 #if RENDER!=R_R1
@@ -863,7 +863,7 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 	{
 		FLOD* pV = (FLOD*)pVisual;
 		float D;
-		float ssa = CalcSSA(D, pV->vis.sphere.P, pV) * pV->lod_factor;
+		float ssa = CalcSSA(D, pV->vis.sphere.P, pV) * pV->lod_factor * i_static_ssa_scale;
 
 		if (ssa < r_ssaLOD_A)
 		{
@@ -901,7 +901,7 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 void CDSGraphManager::add_leaf_Static(dxRender_Visual* pVisual)
 {
     if (!shadow_receiver_visible(pVisual->vis.box)) return;
-	if (R4FullDetailRejectStatic(pVisual, i_mask[CDSGraphManager::fl_normal]))
+	if (i_static_ssa_scale <= 1.f && R4FullDetailRejectStatic(pVisual, i_mask[CDSGraphManager::fl_normal]))
 		return;
 
 #if RENDER!=R_R1
@@ -923,7 +923,7 @@ void CDSGraphManager::add_leaf_Static(dxRender_Visual* pVisual)
 	{
 		FLOD* pV = (FLOD*)pVisual;
 		float D;
-		float ssa = CalcSSA(D, pV->vis.sphere.P, pV) * pV->lod_factor;
+		float ssa = CalcSSA(D, pV->vis.sphere.P, pV) * pV->lod_factor * i_static_ssa_scale;
 
 		if (ssa < r_ssaLOD_A)
 		{

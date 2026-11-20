@@ -8,6 +8,7 @@
 
 int scope_svp_enabled = 0; // true PiP second viewport scope (0 off, 1 eyepiece, 2 objective)
 int ps_r__svp_electronic_live = 0;
+int ps_r__svp_high_detail = 0;
 float ps_r__svp_render_scale = 1.0f; // SVP render scale, 1.0 keeps the dwHeight/2 per side
 float ps_r__svp_supersample = 1.0f; // SVP supersample: render the SVP square larger so the eyepiece downsamples it (SSAA), 1.0 = off, 2.0 = 4x SVP pixels
 int ps_r__svp_diag = 0; // SVP perf diagnostics: throttled log of [SVP-RES] over-render ratio + [SVP-ALLOC] target size while scoped, 0 = off
@@ -132,6 +133,7 @@ void svp_console_init()
 	// true PiP scope cvars are DX11-only, do not register them on the DX10/9/8 renderers (the backing
 	// vars keep their 0 defaults so the shared code still reads them as off)
 	CMD4(CCC_Integer, "r__svpscope", &scope_svp_enabled, 0, 2);
+	CMD4(CCC_Integer, "r__svp_high_detail", &ps_r__svp_high_detail, 0, 1);
 	CMD4(CCC_Integer, "r__svp_electronic_live", &ps_r__svp_electronic_live, 0, 1);
 	CMD4(CCC_Float, "r__svp_render_scale", &ps_r__svp_render_scale, 0.5f, 1.0f); // takes effect on vid_restart, floor matches the runtime clamp
 	CMD4(CCC_Float, "r__svp_supersample", &ps_r__svp_supersample, 1.0f, 2.0f); // SSAA the magnified scope image, 1.0 = off (4x SVP cost at 2.0)

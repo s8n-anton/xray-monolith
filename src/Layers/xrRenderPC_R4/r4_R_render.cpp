@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include <memory>
 #include "../../xrEngine/igame_persistent.h"
 #include "../xrRender/FBasicVisual.h"
 #include "../../xrEngine/customhud.h"
@@ -370,6 +371,27 @@ void CRender::renderGBuffer(bool clearGraph)
 	// pip cull the SVP geometry to the scope cone, the captured graph is main frustum so the SVP would
 	// otherwise resubmit the whole world through a cone that sees a fraction
 	const bool svp_pass = (Target == TargetSVP) && Device.true_pip_on;
+    const float scope_ssa_scale = svp_pass && ps_r__svp_high_detail && Device.m_SecondViewport.eyepiece.radius > EPS
+        ? clampr(_sqr(Device.matrices[1].mProject._22 / Device.matrices[0].mProject._22), 1.f, 64.f)
+        : 1.f;
+    CFrustum scope_frustum;
+    std::unique_ptr<CDSGraphManager> scope_static;
+    CDSGraphManager* static_graph = &GMBase;
+    if (scope_ssa_scale > 1.f && RImplementation.pLastSector)
+    {
+        Fmatrix scope_transform;
+        scope_transform.mul(Device.matrices[1].mProject, Device.matrices[1].mView);
+        scope_frustum.CreateFromCamera(scope_transform);
+        auto* sector = static_cast<CSector*>(detectSector(Device.vCameraPosition));
+        scope_static.reset(new CDSGraphManager(CDSGraphManager::VQ_SSA, STYPE_RENDERABLE,
+            {true, false, true, true, false, false, false}));
+        scope_static->i_extra_view = true;
+        scope_static->i_static_ssa_scale = scope_ssa_scale;
+        scope_static->traverse(sector ? sector : RImplementation.pLastSector, scope_frustum,
+            Device.vCameraPosition, scope_transform);
+        scope_static->r_dsgraph_capture_static();
+        static_graph = scope_static.get();
+    }
 	const bool svp_cull = svp_pass && ps_r__svp_cull;
 	const bool svp_cull_grass = svp_pass && ps_r__svp_cull_grass && !ps_r__svp_skip_grass;
 	if (svp_cull || svp_cull_grass)
@@ -380,7 +402,7 @@ void CRender::renderGBuffer(bool clearGraph)
 	}
 	// pip SVP coverage = (mag * svp_side / main_height)^2, capped at 1: the fraction of the main view's
 	// pixel area an object covers in the scope. feeds the LOD scale and the small-object cull threshold
-	if (svp_pass && TargetSVP && (ps_r__svp_lod > 0.f || ps_r__svp_cull_ssa > 0.f))
+	if (svp_pass && static_graph == &GMBase && (ps_r__svp_lod > 0.f || ps_r__svp_cull_ssa > 0.f))
 	{
 		extern float g_pip_scope_magnification;
 		const float mh = (float)Device.dwHeight;
@@ -423,7 +445,7 @@ void CRender::renderGBuffer(bool clearGraph)
 		PIX_EVENT_C(DEFER_PART0_SPLIT, dx10_marker_gbuffer);
 		// level, SPLIT
 		Target->phase_scene_begin();
-		GMBase.r_dsgraph_render_static(0, clearGraph);
+		static_graph->r_dsgraph_render_static(0, clearGraph);
 		GMBase.r_dsgraph_render_dynamic(0, clearGraph);
 		Target->disable_aniso();
 	}
@@ -526,14 +548,19 @@ void CRender::renderGBuffer(bool clearGraph)
 			else
 				GMBase.RGraph.mapHUD.clear(); // consume the deferred main-pass clear
 		}
-		GMBase.r_dsgraph_render_lods(true, clearGraph);
+		static_graph->r_dsgraph_render_lods(true, clearGraph);
+        if (static_graph != &GMBase)
+        {
+            GMBase.RGraph.clear_graph<false>(GMBase.RGraph.mapStaticPasses, 0);
+            GMBase.RGraph.mapLOD.clear();
+        }
 		// pip r__svp_skip_grass drops the near-grass field on the scope pass (mostly off a zoomed cone)
 		if (Details && !(svp_pass && ps_r__svp_skip_grass))
 		{
 			// keep the grass visible set on the main drain when the SVP pass draws it second
 			extern bool g_svp_defer_detail_clear;
 			g_svp_defer_detail_clear = (!svp_pass && !clearGraph && !ps_r__svp_skip_grass);
-			Details->Render();
+			Details->Render(static_graph != &GMBase ? &scope_frustum : nullptr, scope_ssa_scale);
 			g_svp_defer_detail_clear = false;
 		}
 		Target->phase_scene_end();

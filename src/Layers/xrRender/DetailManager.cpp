@@ -578,7 +578,91 @@ void CDetailManager::UpdateVisibleM()
 	RDEVICE.Statistic->RenderDUMP_DT_VIS.End();
 }
 
-void CDetailManager::Render()
+#if RENDER == R_R4
+void CDetailManager::RenderScopeGrass(const CFrustum& scope, float ssa_scale)
+{
+    PROF_EVENT("Details.ScopeVisibility");
+    xrCriticalSectionGuard guard(m_mt_calc_guard);
+    const float fade_limit = _sqr(dm_fade);
+    if (fade_limit <= 1.f) return;
+    const float discard = r_ssaDISCARD / ssa_scale;
+    const float fade_start = discard * ps_r__ssaDISCARD_fade_k;
+    // Use temporary instance data so the main view and its grass cache stay intact.
+    xr_vector<SlotItem> instances;
+    xr_vector<std::pair<u32, u32>> groups;
+    for (u32 z = 0; z < dm_cache1_line; ++z)
+    for (u32 x = 0; x < dm_cache1_line; ++x)
+    {
+        CacheSlot1& cell = cache_level1[z][x];
+        u32 mask = scope.getMask();
+        if (cell.empty || scope.testSAABB(cell.vis.sphere.P, cell.vis.sphere.R, cell.vis.box.data(), mask) == fcvNone)
+            continue;
+        for (u32 i = 0; i < dm_cache1_count * dm_cache1_count; ++i)
+        {
+            Slot& slot = **cell.slots[i];
+            u32 slot_mask = mask;
+            if (slot.type == stPending || slot.empty || scope.testSAABB(slot.vis.sphere.P, slot.vis.sphere.R, slot.vis.box.data(), slot_mask) == fcvNone)
+                continue;
+            const float distance = RDEVICE.vCameraPosition.distance_to_sqr(slot.vis.sphere.P);
+            if (distance >= fade_limit) continue;
+            const float fade = 1.f - _max(0.f, distance - 1.f) / (fade_limit - 1.f);
+            const u32 slot_hash = GetFvectorHash(slot.vis.sphere.P);
+            for (const auto& part : slot.G)
+            {
+                if (part.id == DetailSlot::ID_Empty) continue;
+                const float radius_sq = _sqr(objects[part.id]->bv_sphere.R);
+                for (u32 blade = 0; blade < part.items.size(); ++blade)
+                {
+                    const SlotItem& original = *part.items[blade];
+                    const bool no_scale = psDeviceFlags2.test(rsNoScale);
+                    const float scale = original.scale * (no_scale ? 1.f : fade);
+                    const float ssa = no_scale ? scale : _sqr(scale) * radius_sq / _max(distance, EPS);
+                    if (ssa < discard) continue;
+                    if (ssa < fade_start && fade_start > discard)
+                    {
+                        const float survival = (ssa - discard) / (fade_start - discard);
+                        const float sample = float(slot_hash ^ (blade * 0x9E3779B9u)) / 4294967296.f;
+                        if (sample > _powf(survival, ps_r__ssaDISCARD_exp)) continue;
+                    }
+                    SlotItem& item = instances.emplace_back(original);
+                    auto& m = item.mRotY_calculated;
+                    m = original.mRotY;
+                    m.i.mul(scale);
+                    m.j.mul(scale);
+                    m.k.mul(scale);
+                    item.position = slot.vis.sphere.P;
+                    item.distance = distance;
+                    item.alpha = item.alpha_target = 1.f;
+                    groups.emplace_back(part.id, ssa > 16.f * discard ? item.vis_ID : 0u);
+                }
+            }
+        }
+    }
+    xr_vector<SlotRenderItems> batches[3];
+    vis_list lists[3];
+    for (u32 wave = 0; wave < 3; ++wave)
+    {
+        batches[wave].resize(objects.size());
+        lists[wave].resize(objects.size());
+    }
+    for (u32 i = 0; i < instances.size(); ++i)
+    {
+        const auto [object, wave] = groups[i];
+        auto& batch = batches[wave][object];
+        if (batch.empty()) lists[wave][object].push_back(&batch);
+        batch.push_back(&instances[i]);
+    }
+    for (u32 wave = 0; wave < 3; ++wave) m_visibles[wave].swap(lists[wave]);
+    hw_Render();
+    for (u32 wave = 0; wave < 3; ++wave)
+    {
+        m_visibles[wave].swap(lists[wave]);
+        for (auto& visible : m_visibles[wave]) visible.clear_not_free();
+    }
+}
+#endif
+
+void CDetailManager::Render(const CFrustum* scope, float scope_ssa_scale)
 {
 	PROF_EVENT("Render details");
 
@@ -603,8 +687,12 @@ void CDetailManager::Render()
 
 	RCache.set_CullMode(CULL_NONE);
 	RCache.set_xform_world(Fidentity);
-	if (UseVS()) hw_Render();
-	else soft_Render();
+#if RENDER == R_R4
+    if (scope && UseVS()) RenderScopeGrass(*scope, scope_ssa_scale);
+    else
+#endif
+    if (UseVS()) hw_Render();
+    else soft_Render();
 	RCache.set_CullMode(CULL_CCW);
 
 	g_pGamePersistent->m_pGShaderConstants->m_blender_mode.w = 0.0f; //--#SM+#-- Флaa eонцa ?aндa?a o?aвu [end of grass render]	

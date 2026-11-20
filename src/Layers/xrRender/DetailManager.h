@@ -194,6 +194,7 @@ public:
 	#if RENDER == R_R4
     u32 m_render_cache_bytes = 0;
     bool BuildRenderCache(SlotRenderItems& items);
+    void RenderScopeGrass(const CFrustum& scope, float ssa_scale);
     void ReleaseRenderCache(Slot& slot);
 #endif
     vis_list m_visibles [3]; // 0=still, 1=Wave1, 2=Wave2
@@ -283,7 +284,7 @@ public:
 
 	void Load();
 	void Unload();
-	void Render();
+	void Render(const CFrustum* scope = nullptr, float scope_ssa_scale = 1.f);
 
 	/// MT stuff
 	u32 m_frame_calc;

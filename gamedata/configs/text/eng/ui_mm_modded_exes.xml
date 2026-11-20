@@ -1521,4 +1521,10 @@
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_electronic_live_desc">
 		<text>Render visible thermal and night-vision screens from the sight sensor while not aiming. Requires Picture in Picture. The additional world render can reduce FPS. Disabled by default.</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_high_detail">
+		<text>High detail in PiP scopes</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_high_detail_desc">
+		<text>Select world geometry and grass detail using the scope camera. Can reduce FPS while aiming.</text>
+	</string>
 </string_table>
