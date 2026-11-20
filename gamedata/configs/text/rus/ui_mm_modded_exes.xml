@@ -1432,10 +1432,10 @@
 		<text>Опции ниже нестабильны и приводят к багам и вылетам, включать их не рекомендуется</text>
 	</string>
 	<string id="ui_mm_menu_pip">
-		<text>Картинка в картинке</text>
+		<text>PiP-прицелы</text>
 	</string>
 	<string id="ui_mm_pip_modded_exes">
-		<text>Картинка в картинке</text>
+		<text>PiP-прицелы</text>
 	</string>
 	<string id="ui_mm_lst_Eyepiece">
 		<text>Окуляр</text>
@@ -1513,7 +1513,7 @@
 		<text>Камера электронного прицела от бедра</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_electronic_live_desc">
-		<text>Показывать на видимых экранах тепловизионных и ночных прицелов изображение с камеры прибора вне прицеливания. Требуется включённый Picture in Picture. Дополнительная отрисовка мира может снизить FPS. По умолчанию выключено.</text>
+		<text>Показывать на видимых экранах тепловизионных и ночных прицелов изображение с камеры прибора вне прицеливания. Требуется включить PiP-прицелы. Дополнительная отрисовка мира может снизить FPS. По умолчанию выключено.</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_high_detail">
 		<text>Высокая детализация в PiP</text>
