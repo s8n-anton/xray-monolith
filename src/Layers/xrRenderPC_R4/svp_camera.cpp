@@ -375,9 +375,16 @@ void svpCamera()
 	{
 		// authored mag flat optics keep the clean optical mag, only the see-through panel takes the subtense ratio
 		if (!params.svp_authored_mag)
-			scope_magnification = fov_aim / window_fov(electronic_panel ? zoom_src :
-                (g_pGamePersistent->m_pGShaderConstants->hud_params.y > 1.f
-                    ? g_pGamePersistent->m_pGShaderConstants->hud_params.y : svp_fov));
+		{
+			const float hud_zoom = g_pGamePersistent->m_pGShaderConstants->hud_params.y;
+			// A screen such as T12 can have zero optical zoom. In 75-base units, 100 is 1x.
+			constexpr float unmagnified_zoom = 100.f;
+			const float sensor_zoom = sensor_view ? params.svp_zoom_pub : zoom_src;
+			const float window_zoom = electronic_panel
+				? (_valid(sensor_zoom) && sensor_zoom > 1.f ? sensor_zoom : unmagnified_zoom)
+				: (hud_zoom > 1.f ? hud_zoom : svp_fov);
+			scope_magnification = fov_aim / window_fov(window_zoom);
+		}
 		ratio_magnification = 1.f;
 	}
 	else
