@@ -13,10 +13,13 @@ local function pick(actor)
     if not target_at then return end
     local item = actor:active_item()
     local weapon = item and item.cast_Weapon and item:cast_Weapon()
-    if not weapon or item:section() == "rw_emptyhands" or weapon:IsZoomed()
+    if not weapon or item:section() == "rw_emptyhands"
         or (item.cast_Binoculars and item:cast_Binoculars())
         or (IsMoveState and IsMoveState("mcSprint")) or freelook_held()
         or get_console():get_integer("g_bodycam_classic") ~= 1 then
+        return target_at()
+    end
+    if weapon:IsZoomed() and not (first_person.ads_free_aim_active and first_person.ads_free_aim_active()) then
         return target_at()
     end
 

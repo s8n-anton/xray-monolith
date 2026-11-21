@@ -358,6 +358,7 @@ public:
 	//Swartz: actor shadow
 	IC EActorCameras active_cam() { return cam_active; } //KD: need to know which cam active outside actor methods
 	virtual void cam_Set(EActorCameras style); //Alundaio: made public
+	bool ClassicBodycamAdsAim(Fvector& direction) const;
 	//-Swartz
 
 	// Rezy - Freelook
@@ -370,9 +371,12 @@ protected:
 	void cam_Update(float dt, float fFOV);
 private:
 	void UpdateClassicBodycam(const CCameraBase& camera, float dt);
+	void UpdateClassicBodycamHip(float yaw, float pitch, float dt, float max_lag);
 	BodycamReference::ClassicFollow m_classic_bodycam;
 	Fvector2 m_classic_bodycam_target{};
 	Fvector2 m_classic_bodycam_lag{};
+	Fvector m_classic_bodycam_ads_direction{};
+	bool m_classic_bodycam_ads = false;
 	u32 m_classic_bodycam_frame = u32(-2);
 
 protected:

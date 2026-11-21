@@ -2648,6 +2648,13 @@ namespace
 		return g_pGameLevel && Device.m_SecondViewport.IsSVPActive() &&
 			ReadSvpLensProjection(lens, Device.dwFrame);
 	}
+
+	bool first_person_ads_free_aim_active()
+	{
+		auto* actor = g_pGameLevel ? smart_cast<CActor*>(Level().CurrentViewEntity()) : nullptr;
+		Fvector direction;
+		return actor && actor->ClassicBodycamAdsAim(direction);
+	}
 }
 
 void CLevel::script_register(lua_State* L)
@@ -2665,7 +2672,8 @@ void CLevel::script_register(lua_State* L)
 			.def_readonly("radius", &SvpLensProjection::radius)
 			.def_readonly("scale", &SvpLensProjection::scale)
 			.def_readonly("rectangular", &SvpLensProjection::rectangular),
-		def("get_lens", &get_first_person_lens)
+		def("get_lens", &get_first_person_lens),
+		def("ads_free_aim_active", &first_person_ads_free_aim_active)
 	];
 
 	module(L)

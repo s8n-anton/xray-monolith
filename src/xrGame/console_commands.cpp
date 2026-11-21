@@ -176,6 +176,8 @@ extern BOOL g_freelook_while_reloading;
 extern int g_bodycam_classic;
 extern float g_bodycam_classic_deadzone;
 extern float g_bodycam_classic_max_lag;
+extern float g_bodycam_classic_ads_yaw;
+extern float g_bodycam_classic_ads_pitch;
 extern BOOL useSeparateUBGLKeybind;
 extern int g_nearwall;
 extern int g_nearwall_trace;
@@ -3459,6 +3461,8 @@ void CCC_RegisterCommands()
 	CMD4(CCC_Integer, "g_bodycam_classic", &g_bodycam_classic, 0, 1);
 	CMD4(CCC_Float, "g_bodycam_classic_deadzone", &g_bodycam_classic_deadzone, 0.f, 10.f);
 	CMD4(CCC_Float, "g_bodycam_classic_max_lag", &g_bodycam_classic_max_lag, 0.f, 30.f);
+	CMD4(CCC_Float, "g_bodycam_classic_ads_yaw", &g_bodycam_classic_ads_yaw, 0.f, 8.f);
+	CMD4(CCC_Float, "g_bodycam_classic_ads_pitch", &g_bodycam_classic_ads_pitch, 0.f, 8.f);
 
 	// Draw pickup item names
 	CMD4(CCC_Integer, "g_draw_pickup_item_names", &drawPickupItemNames, 0, 1);
