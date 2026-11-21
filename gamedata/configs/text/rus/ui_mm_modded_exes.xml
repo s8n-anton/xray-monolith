@@ -152,6 +152,12 @@
 	<string id="ui_mm_modded_exes_visual_ui_hud_use_english_text_for_missing_translations">
 		<text>Использовать английский язык для отсуствующего перевода (use_english_text_for_missing_translations)</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic">
+		<text>Камера Bodycam Classic</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_desc">
+		<text>Добавляет инерцию и наклон камеры при движении и повороте от бедра. При прицеливании используется обычная камера.</text>
+	</string>
 	<string id="ui_mm_modded_exes_visual_ui_hud_pda_show_map_labels">
 		<text>Показывать названия локаций на ПДА (pda_show_map_labels)</text>
 	</string>

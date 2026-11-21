@@ -6,6 +6,7 @@
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "actor_flags.h"
 #include "actor_defs.h"
+#include "bodycam_classic/classic_follow.h"
 #include "fire_disp_controller.h"
 #include "entity_alive.h"
 #include "PHMovementControl.h"
@@ -367,6 +368,12 @@ public:
 protected:
 	//virtual	void			cam_Set					(EActorCameras style);
 	void cam_Update(float dt, float fFOV);
+private:
+	void UpdateClassicBodycam(const CCameraBase& camera, float dt);
+	BodycamReference::ClassicFollow m_classic_bodycam;
+	u32 m_classic_bodycam_frame = u32(-2);
+
+protected:
 	void cam_Lookout(const Fmatrix& xform, float camera_height);
 	void camUpdateLadder(float dt);
 	void cam_SetLadder();

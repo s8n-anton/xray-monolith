@@ -173,6 +173,7 @@ extern BOOL poltergeist_spawn_corpse_on_death;
 extern BOOL useNewZoomDeltaAlgorithm;
 extern BOOL g_aimmode_remember;
 extern BOOL g_freelook_while_reloading;
+extern int g_bodycam_classic;
 extern BOOL useSeparateUBGLKeybind;
 extern int g_nearwall;
 extern int g_nearwall_trace;
@@ -3453,6 +3454,7 @@ void CCC_RegisterCommands()
 
 	// Allows freelook during reload animations
 	CMD4(CCC_Integer, "freelook_while_reloading", &g_freelook_while_reloading, 0, 1);
+	CMD4(CCC_Integer, "g_bodycam_classic", &g_bodycam_classic, 0, 1);
 
 	// Draw pickup item names
 	CMD4(CCC_Integer, "g_draw_pickup_item_names", &drawPickupItemNames, 0, 1);

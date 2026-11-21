@@ -34,6 +34,7 @@ class CFPCamEffector;
 ENGINE_API extern float psHUD_FOV;
 ENGINE_API extern float psHUD_FOV_def;
 BOOL g_freelook_while_reloading = 1;
+int g_bodycam_classic = 0;
 
 void CActor::cam_Set(EActorCameras style)
 {
@@ -739,6 +740,8 @@ void CActor::cam_Update(float dt, float fFOV)
 		if (eacFirstEye == cam_active && !Level().Cameras().GetCamEffector(cefDemo) && !Device.m_SecondViewport.IsSVPActive())
 		{
 			Cameras().ApplyDevice(_viewport_near);
+			if (g_bodycam_classic)
+				UpdateClassicBodycam(*C, dt);
 		}
 		// pip the effector driven actor camera keeps the main view while scoped, 0 = frozen surround, ppe only
 		else if (Device.true_pip_on && eacFirstEye == cam_active && !Level().Cameras().GetCamEffector(cefDemo))
@@ -750,6 +753,59 @@ void CActor::cam_Update(float dt, float fFOV)
 				Cameras().ApplyPP();
 		}
 	}
+}
+
+void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
+{
+	const auto* weapon = smart_cast<CWeapon*>(inventory().ActiveItem());
+	const bool aiming = weapon && (weapon->IsZoomed() || weapon->GetZRotatingFactor() > EPS_S);
+	if (aiming || !g_Alive() || cam_freelook != eflDisabled || (mstate_real & mcClimb) || Device.Paused())
+	{
+		m_classic_bodycam.Reset();
+		return;
+	}
+
+	if (Device.dwFrame - m_classic_bodycam_frame != 1)
+		m_classic_bodycam.Reset();
+	m_classic_bodycam_frame = Device.dwFrame;
+
+	float yaw, pitch;
+	camera.vDirection.getHP(yaw, pitch);
+
+	BodycamReference::ClassicFollowInput input;
+	input.yaw = yaw;
+	input.pitch = pitch;
+	input.dt = dt;
+	input.enabled = true;
+	input.strafe = ((mstate_real & mcRStrafe) != 0) - ((mstate_real & mcLStrafe) != 0);
+	input.leaningPressed = (mstate_real & mcLookout) != 0;
+	const auto& velocity = character_physics_support()->movement()->GetVelocity();
+	input.speedMetres = std::hypot(velocity.x, velocity.z);
+	const auto follow = m_classic_bodycam.Update(input);
+	if (!follow.ownsFollow)
+		return;
+
+	// Compose over the native effectors. The actor and HUD retain the raw aim.
+	Fvector zero{}, direction, up, right;
+	Fmatrix raw, visual, effectors, inverse, delta, view, roll;
+	direction.setHP(yaw, pitch);
+	Fvector::generate_orthonormal_basis_normalized(direction, up, right);
+	raw.set(right, up, direction, zero);
+	direction.setHP(float(follow.cameraYaw), float(follow.cameraPitch));
+	Fvector::generate_orthonormal_basis_normalized(direction, up, right);
+	visual.set(right, up, direction, zero);
+	inverse.invert(raw);
+	delta.mul_43(inverse, visual);
+	Cameras().camera_Matrix(effectors);
+	view.mul_43(effectors, delta);
+	roll.rotateZ(deg2rad(float(m_classic_bodycam.State().displayRoll)));
+	view.mulB_43(roll);
+
+	Device.vCameraRight.set(view.i);
+	Device.vCameraTop.set(view.j);
+	Device.vCameraDirection.set(view.k);
+	Device.mView.build_camera_dir(Device.vCameraPosition, Device.vCameraDirection, Device.vCameraTop);
+	Device.mInvView.invert(Device.mView);
 }
 
 // shot effector stuff
