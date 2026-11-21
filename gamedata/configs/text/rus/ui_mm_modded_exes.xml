@@ -158,6 +158,18 @@
 	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_desc">
 		<text>Добавляет инерцию и наклон камеры при движении и повороте от бедра. При прицеливании используется обычная камера.</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_deadzone">
+		<text>Мёртвая зона камеры Bodycam</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_deadzone_desc">
+		<text>На сколько градусов оружие может повернуться от бедра, прежде чем камера начнёт следовать за ним. Ограничена максимальным отставанием камеры.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_max_lag">
+		<text>Максимальное отставание камеры Bodycam</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_max_lag_desc">
+		<text>Предельный угол между направлением оружия и камеры при повороте от бедра. При 0° камера сразу следует за оружием.</text>
+	</string>
 	<string id="ui_mm_modded_exes_visual_ui_hud_pda_show_map_labels">
 		<text>Показывать названия локаций на ПДА (pda_show_map_labels)</text>
 	</string>

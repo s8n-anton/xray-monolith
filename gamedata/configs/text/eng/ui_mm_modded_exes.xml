@@ -158,6 +158,18 @@
 	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_desc">
 		<text>Adds camera lag and roll when moving and turning from the hip. Aiming uses the normal camera.</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_deadzone">
+		<text>Bodycam camera dead zone</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_deadzone_desc">
+		<text>How far the weapon can turn from the hip before the camera begins to follow, in degrees. Limited by Maximum camera lag.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_max_lag">
+		<text>Bodycam maximum camera lag</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_max_lag_desc">
+		<text>Maximum angle between the aim and the camera while turning from the hip, in degrees. At 0 the camera follows the aim immediately.</text>
+	</string>
 	<string id="ui_mm_modded_exes_visual_ui_hud_pda_show_map_labels">
 		<text>Show Level Names On Global Map (pda_show_map_labels)</text>
 	</string>

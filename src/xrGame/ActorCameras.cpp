@@ -35,6 +35,8 @@ ENGINE_API extern float psHUD_FOV;
 ENGINE_API extern float psHUD_FOV_def;
 BOOL g_freelook_while_reloading = 1;
 int g_bodycam_classic = 0;
+float g_bodycam_classic_deadzone = 0.f;
+float g_bodycam_classic_max_lag = 12.f;
 
 void CActor::cam_Set(EActorCameras style)
 {
@@ -765,16 +767,29 @@ void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
 		return;
 	}
 
-	if (Device.dwFrame - m_classic_bodycam_frame != 1)
-		m_classic_bodycam.Reset();
-	m_classic_bodycam_frame = Device.dwFrame;
-
 	float yaw, pitch;
 	camera.vDirection.getHP(yaw, pitch);
+	if (Device.dwFrame - m_classic_bodycam_frame != 1 || dt <= 0.f || dt > BodycamReference::kClassicMaxFrameSeconds)
+	{
+		m_classic_bodycam.Reset();
+		m_classic_bodycam_target.set(yaw, pitch);
+	}
+	m_classic_bodycam_frame = Device.dwFrame;
+
+	const float max_lag = deg2rad(g_bodycam_classic_max_lag);
+	const float deadzone = _min(deg2rad(g_bodycam_classic_deadzone), max_lag);
+	const float target_yaw_delta = angle_difference_signed(yaw, m_classic_bodycam_target.x);
+	const float target_pitch_delta = pitch - m_classic_bodycam_target.y;
+	const float target_delta = std::hypot(target_yaw_delta, target_pitch_delta);
+	if (target_delta > deadzone)
+	{
+		const float blend = deadzone / target_delta;
+		m_classic_bodycam_target.set(yaw - target_yaw_delta * blend, pitch - target_pitch_delta * blend);
+	}
 
 	BodycamReference::ClassicFollowInput input;
-	input.yaw = yaw;
-	input.pitch = pitch;
+	input.yaw = m_classic_bodycam_target.x;
+	input.pitch = m_classic_bodycam_target.y;
 	input.dt = dt;
 	input.enabled = true;
 	input.strafe = ((mstate_real & mcRStrafe) != 0) - ((mstate_real & mcLStrafe) != 0);
@@ -785,13 +800,18 @@ void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
 	if (!follow.ownsFollow)
 		return;
 
+	const float lag_yaw = angle_difference_signed(float(follow.cameraYaw), yaw);
+	const float lag_pitch = float(follow.cameraPitch) - pitch;
+	const float lag = std::hypot(lag_yaw, lag_pitch);
+	const float lag_scale = lag > max_lag ? max_lag / lag : 1.f;
+
 	// Compose over the native effectors. The actor and HUD retain the raw aim.
 	Fvector zero{}, direction, up, right;
 	Fmatrix raw, visual, effectors, inverse, delta, view, roll;
 	direction.setHP(yaw, pitch);
 	Fvector::generate_orthonormal_basis_normalized(direction, up, right);
 	raw.set(right, up, direction, zero);
-	direction.setHP(float(follow.cameraYaw), float(follow.cameraPitch));
+	direction.setHP(yaw + lag_yaw * lag_scale, pitch + lag_pitch * lag_scale);
 	Fvector::generate_orthonormal_basis_normalized(direction, up, right);
 	visual.set(right, up, direction, zero);
 	inverse.invert(raw);

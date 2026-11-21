@@ -371,6 +371,7 @@ protected:
 private:
 	void UpdateClassicBodycam(const CCameraBase& camera, float dt);
 	BodycamReference::ClassicFollow m_classic_bodycam;
+	Fvector2 m_classic_bodycam_target{};
 	u32 m_classic_bodycam_frame = u32(-2);
 
 protected:
