@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "FramePacer.h"
+#include "svp_lua_projection.h"
 #include "../xrCDB/frustum.h"
 #include "xr_ioconsole.h"
 #include "xr_input.h"
@@ -22,6 +23,7 @@
 #include "render.h"
 #include "renderdoc_integration.h"
 #include <chrono>
+#include <mutex>
 
 // must be defined before include of FS_impl.h
 #define INCLUDE_FROM_ENGINE
@@ -998,6 +1000,30 @@ void CLoadScreenRenderer::OnRender()
 	PROF_EVENT();
 
 	pApp->load_draw_internal();
+}
+
+namespace
+{
+	std::mutex svp_lens_projection_mutex;
+	SvpLensProjection svp_lens_projection;
+	u32 svp_lens_projection_frame = 0;
+}
+
+void PublishSvpLensProjection(const SvpLensProjection& lens, u32 frame)
+{
+	const std::lock_guard<std::mutex> lock(svp_lens_projection_mutex);
+	svp_lens_projection = lens;
+	svp_lens_projection_frame = frame;
+}
+
+bool ReadSvpLensProjection(SvpLensProjection& lens, u32 frame)
+{
+	const std::lock_guard<std::mutex> lock(svp_lens_projection_mutex);
+	if (frame - svp_lens_projection_frame > 1 ||
+		svp_lens_projection.radius.x <= 0.f || svp_lens_projection.radius.y <= 0.f)
+		return false;
+	lens = svp_lens_projection;
+	return true;
 }
 
 void CSecondVPParams::SetSVPActive(bool bState) //--#SM+#-- +SecondVP+

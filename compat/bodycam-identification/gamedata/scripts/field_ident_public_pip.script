@@ -1,0 +1,58 @@
+local lens
+
+local function aim_on_screen()
+    if level and ETraceTarget and ETraceTarget.Weapon and level.get_target_dist(ETraceTarget.Weapon) > 0.02 then
+        local point = level.get_target_pos(ETraceTarget.Weapon)
+        local screen = field_ident_hud.project_scene_point(point, true)
+        if screen and screen.x >= 0 and screen.x <= 1024 and screen.y >= 0 and screen.y <= 768 then
+            return screen.x, screen.y
+        end
+    end
+    return 512, 384
+end
+
+local function lens_bounds(points, remap)
+    if not first_person.get_lens(lens) then return end
+
+    local center, radius, scale = lens.center, lens.radius, lens.scale
+    local cx, cy = center.x * 1024, center.y * 768
+    local rx, ry = radius.x * 1024, radius.y * 768
+    local aim_x, aim_y = aim_on_screen()
+    local left, top, right, bottom = math.huge, math.huge, -math.huge, -math.huge
+    for _, point in ipairs(points) do
+        local x = cx + (point.x - aim_x) * scale.x
+        local y = cy + (point.y - aim_y) * scale.y
+        left, top = math.min(left, x), math.min(top, y)
+        right, bottom = math.max(right, x), math.max(bottom, y)
+    end
+
+    local closest_x = math.max(left, math.min(right, cx))
+    local closest_y = math.max(top, math.min(bottom, cy))
+    local far_x = math.max(math.abs(left - cx), math.abs(right - cx))
+    local far_y = math.max(math.abs(top - cy), math.abs(bottom - cy))
+    local fit
+    if lens.rectangular then
+        if math.abs(closest_x - cx) >= rx or math.abs(closest_y - cy) >= ry then return end
+        fit = far_x <= rx and far_y <= ry
+    else
+        if ((closest_x - cx) / rx)^2 + ((closest_y - cy) / ry)^2 >= 1 then return end
+        fit = (far_x / rx)^2 + (far_y / ry)^2 <= 1
+    end
+
+    left, right = math.max(left, cx - rx), math.min(right, cx + rx)
+    top, bottom = math.max(top, cy - ry), math.min(bottom, cy + ry)
+    if left >= right or top >= bottom then return end
+    if not remap then return vector2():set(left, top), vector2():set(right, bottom), fit end
+
+    local a, b, c, d = remap(left, top), remap(right, top), remap(left, bottom), remap(right, bottom)
+    if not (a and b and c and d) then return end
+    return vector2():set(math.min(a.x, b.x, c.x, d.x), math.min(a.y, b.y, c.y, d.y)),
+        vector2():set(math.max(a.x, b.x, c.x, d.x), math.max(a.y, b.y, c.y, d.y)), fit
+end
+
+function on_game_start()
+    if not (first_person and first_person.lens and first_person.get_lens
+        and field_ident_hud and field_ident_hud.set_lens_projection and field_ident_hud.project_scene_point) then return end
+    lens = first_person.lens()
+    field_ident_hud.set_lens_projection(lens_bounds)
+end

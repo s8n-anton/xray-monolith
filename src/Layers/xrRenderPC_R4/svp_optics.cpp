@@ -3,6 +3,7 @@
 #include "../xrRender/SkeletonX.h" // pip lens bone latch compensation for the skinned lens draws
 #include "../../xrEngine/igame_persistent.h" // pip env-driven eye pupil for the exit-pupil twilight dimming
 #include "../../xrEngine/environment.h"
+#include "../../xrEngine/svp_lua_projection.h"
 #include "Dlss/DlssIntegration.h"
 #if defined(USE_DX11)
 #include "../../../gamedata/shaders/r3/scope_defines.h" // SCOPE_PHASE_* (kept in sync with the shader)
@@ -714,6 +715,60 @@ bool CRenderTarget::draw_reflex_proxy()
 	return drawn > 0;
 }
 
+static SvpLensProjection current_lens_projection()
+{
+	const auto& vp = Device.m_SecondViewport;
+	const auto& lens = vp.eyepiece;
+	const auto& main = Device.matrices[0];
+	Fmatrix transform;
+	transform.mul(main.mProjectHud, main.mView);
+
+	const auto project = [&transform](const Fvector& p, Fvector2& screen)
+	{
+		Fvector4 clip;
+		transform.transform(clip, {p.x, p.y, p.z, 1.f});
+		if (clip.w <= EPS)
+			return false;
+		screen.set(0.5f + 0.5f * clip.x / clip.w, 0.5f - 0.5f * clip.y / clip.w);
+		return std::isfinite(screen.x) && std::isfinite(screen.y);
+	};
+
+	Fvector x_axis, y_axis;
+	if (vp.svp_panel_flat)
+	{
+		x_axis = vp.svp_panel_ax_w;
+		y_axis = vp.svp_panel_ax_h;
+	}
+	else
+	{
+		x_axis.mul(lens.m_W.i, lens.radius);
+		y_axis.mul(lens.m_W.j, lens.radius);
+	}
+
+	SvpLensProjection result;
+	Fvector2 edge_x, edge_y;
+	if (!project(lens.m_W.c, result.center) ||
+		!project(Fvector().add(lens.m_W.c, x_axis), edge_x) ||
+		!project(Fvector().add(lens.m_W.c, y_axis), edge_y))
+		return {};
+
+	edge_x.sub(result.center);
+	edge_y.sub(result.center);
+	result.rectangular = vp.svp_panel_flat;
+	if (result.rectangular)
+		result.radius.set(_abs(edge_x.x) + _abs(edge_y.x), _abs(edge_x.y) + _abs(edge_y.y));
+	else
+		result.radius.set(std::hypot(edge_x.x, edge_y.x), std::hypot(edge_x.y, edge_y.y));
+
+	const auto& scope = Device.matrices[1].mProject;
+	result.scale.set(2.f * result.radius.x * _abs(scope._11 / main.mProject._11),
+		2.f * result.radius.y * _abs(scope._22 / main.mProject._22));
+	if (!std::isfinite(result.scale.x) || !std::isfinite(result.scale.y) ||
+		result.scale.x <= EPS_S || result.scale.y <= EPS_S)
+		return {};
+	return result;
+}
+
 void CRenderTarget::phase_3DSSReticle()
 {
 	PIX_EVENT(PHASE_SCOPE_RETICLE);
@@ -722,6 +777,8 @@ void CRenderTarget::phase_3DSSReticle()
 	// captures nothing falls through to the stock render_Reticle
 	const bool svp = Device.m_SecondViewport.IsScopeRenderActive() && RImplementation.TargetSVP;
 	const bool has_lens = !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && Device.m_SecondViewport.eyepiece.radius > EPS;
+	PublishSvpLensProjection(Device.true_pip_on && svp && has_lens ? current_lens_projection() : SvpLensProjection{},
+		Device.dwFrame);
 
 	// pip [SVP-RET] reticle pipeline diag, dumps the capture maps before the draws consume them
 	{
