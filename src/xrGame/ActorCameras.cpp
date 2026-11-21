@@ -37,6 +37,7 @@ BOOL g_freelook_while_reloading = 1;
 int g_bodycam_classic = 0;
 float g_bodycam_classic_deadzone = 0.f;
 float g_bodycam_classic_max_lag = 12.f;
+float g_bodycam_classic_sway = 1.f;
 float g_bodycam_classic_ads_yaw = 0.f;
 float g_bodycam_classic_ads_pitch = 0.f;
 
@@ -834,7 +835,7 @@ void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
 	delta.mul_43(inverse, visual);
 	Cameras().camera_Matrix(effectors);
 	view.mul_43(effectors, delta);
-	roll.rotateZ(deg2rad(display_roll));
+	roll.rotateZ(deg2rad(display_roll * g_bodycam_classic_sway));
 	view.mulB_43(roll);
 
 	Device.vCameraRight.set(view.i);
