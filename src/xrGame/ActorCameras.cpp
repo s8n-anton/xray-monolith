@@ -773,6 +773,7 @@ void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
 	{
 		m_classic_bodycam.Reset();
 		m_classic_bodycam_target.set(yaw, pitch);
+		m_classic_bodycam_lag.set(0.f, 0.f);
 	}
 	m_classic_bodycam_frame = Device.dwFrame;
 
@@ -804,6 +805,28 @@ void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
 	const float lag_pitch = float(follow.cameraPitch) - pitch;
 	const float lag = std::hypot(lag_yaw, lag_pitch);
 	const float lag_scale = lag > max_lag ? max_lag / lag : 1.f;
+	const float wanted_yaw = lag_yaw * lag_scale;
+	const float wanted_pitch = lag_pitch * lag_scale;
+	if (deadzone > EPS_S)
+	{
+		// Limit how fast the HUD can cross the free zone while the camera catches up.
+		constexpr float zone_crossing_seconds = 0.15f;
+		const float speed = _max(deg2rad(30.f), 2.f * deadzone / zone_crossing_seconds);
+		const float max_step = speed * dt;
+		const float delta_yaw = wanted_yaw - m_classic_bodycam_lag.x;
+		const float delta_pitch = wanted_pitch - m_classic_bodycam_lag.y;
+		const float delta = std::hypot(delta_yaw, delta_pitch);
+		const float step = delta > max_step ? max_step / delta : 1.f;
+		m_classic_bodycam_lag.x += delta_yaw * step;
+		m_classic_bodycam_lag.y += delta_pitch * step;
+
+		// A change to the console limit still applies on the next frame.
+		const float applied_lag = std::hypot(m_classic_bodycam_lag.x, m_classic_bodycam_lag.y);
+		if (applied_lag > max_lag)
+			m_classic_bodycam_lag.mul(max_lag / applied_lag);
+	}
+	else
+		m_classic_bodycam_lag.set(wanted_yaw, wanted_pitch);
 
 	// Compose over the native effectors. The actor and HUD retain the raw aim.
 	Fvector zero{}, direction, up, right;
@@ -811,7 +834,7 @@ void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
 	direction.setHP(yaw, pitch);
 	Fvector::generate_orthonormal_basis_normalized(direction, up, right);
 	raw.set(right, up, direction, zero);
-	direction.setHP(yaw + lag_yaw * lag_scale, pitch + lag_pitch * lag_scale);
+	direction.setHP(yaw + m_classic_bodycam_lag.x, pitch + m_classic_bodycam_lag.y);
 	Fvector::generate_orthonormal_basis_normalized(direction, up, right);
 	visual.set(right, up, direction, zero);
 	inverse.invert(raw);
