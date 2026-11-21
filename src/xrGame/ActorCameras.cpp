@@ -787,6 +787,20 @@ namespace
 		const float travel = ScaleFreeAimTravel(_abs(motion), -limit - along_motion, limit - along_motion, gain);
 		return std::copysign(travel, motion);
 	}
+
+	float FreeAimSweepStep(float half_width, float dt)
+	{
+		constexpr float crossing_seconds = 0.20f;
+		const float speed = _max(deg2rad(20.f), 2.f * half_width / crossing_seconds);
+		return speed * g_bodycam_classic_aim_sensitivity * dt;
+	}
+
+	float AdvanceAdsFreeAimLag(float current, float wanted, float limit, float dt)
+	{
+		current = std::clamp(current, -limit, limit);
+		const float step = FreeAimSweepStep(limit, dt);
+		return current + std::clamp(wanted - current, -step, step);
+	}
 }
 
 void CActor::ScaleClassicBodycamInput(const CCameraBase& camera, float& yaw, float& pitch) const
@@ -869,10 +883,14 @@ void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
 		const float yaw_limit = _lerp(max_lag, deg2rad(g_bodycam_classic_ads_yaw), blend);
 		const float pitch_limit = _lerp(max_lag, deg2rad(g_bodycam_classic_ads_pitch), blend);
 		m_classic_bodycam_ads_limits.set(yaw_limit, pitch_limit);
+		const float wanted_yaw = std::clamp(angle_difference_signed(m_classic_bodycam_target.x, yaw), -yaw_limit, yaw_limit);
+		const float wanted_pitch = std::clamp(m_classic_bodycam_target.y - pitch, -pitch_limit, pitch_limit);
+		m_classic_bodycam_target.set(yaw + wanted_yaw, pitch + wanted_pitch);
+
+		// Keep the input window anchored independently of the displayed HUD sweep.
 		m_classic_bodycam_lag.set(
-			std::clamp(angle_difference_signed(m_classic_bodycam_target.x, yaw), -yaw_limit, yaw_limit),
-			std::clamp(m_classic_bodycam_target.y - pitch, -pitch_limit, pitch_limit));
-		m_classic_bodycam_target.set(yaw + m_classic_bodycam_lag.x, pitch + m_classic_bodycam_lag.y);
+			AdvanceAdsFreeAimLag(m_classic_bodycam_lag.x, wanted_yaw, yaw_limit, dt),
+			AdvanceAdsFreeAimLag(m_classic_bodycam_lag.y, wanted_pitch, pitch_limit, dt));
 		display_roll = float(m_classic_bodycam.State().displayRoll) * (1.f - blend);
 		m_classic_bodycam_ads_direction = Device.vCameraDirection;
 		m_classic_bodycam_ads = true;
@@ -952,9 +970,7 @@ void CActor::UpdateClassicBodycamHip(float yaw, float pitch, float dt, float max
 	if (deadzone > EPS_S)
 	{
 		// Limit how fast the HUD can cross the free zone while the camera catches up.
-		constexpr float zone_crossing_seconds = 0.15f;
-		const float speed = _max(deg2rad(30.f), 2.f * deadzone / zone_crossing_seconds);
-		const float max_step = speed * dt;
+		const float max_step = FreeAimSweepStep(deadzone, dt);
 		const float delta_yaw = wanted_yaw - m_classic_bodycam_lag.x;
 		const float delta_pitch = wanted_pitch - m_classic_bodycam_lag.y;
 		const float delta = std::hypot(delta_yaw, delta_pitch);
