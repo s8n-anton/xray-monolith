@@ -367,6 +367,7 @@ void CRender::renderGBuffer(bool clearGraph)
 	// label the pass so the SVP (scope) gbuffer is distinguishable from the main one in a capture
 	PIX_EVENT_F("RENDER_GBUFFER[%s]", Target == TargetMain ? "MAIN" : "SVP");
 	Device.dwViewport++; // pip per-viewport cache counter
+	phase = PHASE_NORMAL; // Scope static capture follows the main rain shadow pass.
 
 	// pip cull the SVP geometry to the scope cone, the captured graph is main frustum so the SVP would
 	// otherwise resubmit the whole world through a cone that sees a fraction
@@ -416,7 +417,6 @@ void CRender::renderGBuffer(bool clearGraph)
 			CDSGraphManager::svp_set_ssa_cull(ps_r__svp_cull_ssa, cov);
 	}
 
-	phase = PHASE_NORMAL;
 	Target->phase_scene_prepare(); // clears + binds this viewport's gbuffer and depth
 
     if (RImplementation.o.ssfx_motionvectors)
