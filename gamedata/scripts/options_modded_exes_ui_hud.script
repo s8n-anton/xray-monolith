@@ -21,6 +21,9 @@ if has_command("g_bodycam_classic") then
 	if has_command("g_bodycam_classic_sway") then
 		table.insert(controls.gr, track { id = "g_bodycam_classic_sway", def = 1, step = 0.05 })
 	end
+	if has_command("g_bodycam_classic_aim_sensitivity") then
+		table.insert(controls.gr, track { id = "g_bodycam_classic_aim_sensitivity", def = 1, step = 0.05 })
+	end
 	if has_command("g_bodycam_classic_deadzone") then
 		table.insert(controls.gr, track { id = "g_bodycam_classic_deadzone", def = 0, step = 0.5 })
 	end

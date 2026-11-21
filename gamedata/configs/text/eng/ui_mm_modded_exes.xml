@@ -164,6 +164,12 @@
 	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_sway_desc">
 		<text>Scales the Bodycam Classic camera roll when turning or strafing. 0 disables this roll and 1 keeps it at full strength.</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_aim_sensitivity">
+		<text>Bodycam weapon sensitivity</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_aim_sensitivity_desc">
+		<text>Mouse sensitivity for weapon movement inside the Bodycam dead zone, from the hip and while aiming. 1 uses the normal sensitivity.</text>
+	</string>
 	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_deadzone">
 		<text>Bodycam camera dead zone</text>
 	</string>

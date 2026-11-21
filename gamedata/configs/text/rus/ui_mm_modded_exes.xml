@@ -164,6 +164,12 @@
 	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_sway_desc">
 		<text>Сила наклона камеры Bodycam Classic при поворотах и движении вбок. 0 отключает наклон, 1 оставляет полную силу.</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_aim_sensitivity">
+		<text>Чувствительность оружия Bodycam</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_aim_sensitivity_desc">
+		<text>Чувствительность мыши при движении оружия внутри мёртвой зоны от бедра и при прицеливании. Значение 1 соответствует обычной чувствительности.</text>
+	</string>
 	<string id="ui_mm_modded_exes_visual_ui_hud_g_bodycam_classic_deadzone">
 		<text>Мёртвая зона камеры Bodycam</text>
 	</string>

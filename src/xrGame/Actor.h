@@ -372,9 +372,12 @@ protected:
 private:
 	void UpdateClassicBodycam(const CCameraBase& camera, float dt);
 	void UpdateClassicBodycamHip(float yaw, float pitch, float dt, float max_lag);
+	void ScaleClassicBodycamInput(const CCameraBase& camera, float& yaw, float& pitch) const;
 	BodycamReference::ClassicFollow m_classic_bodycam;
 	Fvector2 m_classic_bodycam_target{};
 	Fvector2 m_classic_bodycam_lag{};
+	Fvector2 m_classic_bodycam_input_center{};
+	Fvector2 m_classic_bodycam_ads_limits{};
 	Fvector m_classic_bodycam_ads_direction{};
 	bool m_classic_bodycam_ads = false;
 	u32 m_classic_bodycam_frame = u32(-2);

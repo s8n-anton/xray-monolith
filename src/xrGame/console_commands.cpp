@@ -177,6 +177,7 @@ extern int g_bodycam_classic;
 extern float g_bodycam_classic_deadzone;
 extern float g_bodycam_classic_max_lag;
 extern float g_bodycam_classic_sway;
+extern float g_bodycam_classic_aim_sensitivity;
 extern float g_bodycam_classic_ads_yaw;
 extern float g_bodycam_classic_ads_pitch;
 extern BOOL useSeparateUBGLKeybind;
@@ -3463,6 +3464,7 @@ void CCC_RegisterCommands()
 	CMD4(CCC_Float, "g_bodycam_classic_deadzone", &g_bodycam_classic_deadzone, 0.f, 10.f);
 	CMD4(CCC_Float, "g_bodycam_classic_max_lag", &g_bodycam_classic_max_lag, 0.f, 30.f);
 	CMD4(CCC_Float, "g_bodycam_classic_sway", &g_bodycam_classic_sway, 0.f, 1.f);
+	CMD4(CCC_Float, "g_bodycam_classic_aim_sensitivity", &g_bodycam_classic_aim_sensitivity, 0.5f, 1.5f);
 	CMD4(CCC_Float, "g_bodycam_classic_ads_yaw", &g_bodycam_classic_ads_yaw, 0.f, 8.f);
 	CMD4(CCC_Float, "g_bodycam_classic_ads_pitch", &g_bodycam_classic_ads_pitch, 0.f, 8.f);
 

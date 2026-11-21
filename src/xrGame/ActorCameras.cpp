@@ -38,6 +38,7 @@ int g_bodycam_classic = 0;
 float g_bodycam_classic_deadzone = 0.f;
 float g_bodycam_classic_max_lag = 12.f;
 float g_bodycam_classic_sway = 1.f;
+float g_bodycam_classic_aim_sensitivity = 1.f;
 float g_bodycam_classic_ads_yaw = 0.f;
 float g_bodycam_classic_ads_pitch = 0.f;
 
@@ -766,6 +767,70 @@ bool CActor::ClassicBodycamAdsAim(Fvector& direction) const
 	return true;
 }
 
+namespace
+{
+	// Input outside the window keeps its usual gain, including the remainder of a step that exits it.
+	float ScaleFreeAimTravel(float travel, float enter, float exit, float gain)
+	{
+		enter = _max(0.f, enter);
+		if (exit <= enter || travel <= enter)
+			return travel;
+		const float input_inside = _min(travel - enter, (exit - enter) / gain);
+		return travel + (gain - 1.f) * input_inside;
+	}
+
+	float ScaleFreeAimAxis(float motion, float offset, float limit, float gain)
+	{
+		if (limit <= EPS_S || motion == 0.f)
+			return motion;
+		const float along_motion = motion > 0.f ? offset : -offset;
+		const float travel = ScaleFreeAimTravel(_abs(motion), -limit - along_motion, limit - along_motion, gain);
+		return std::copysign(travel, motion);
+	}
+}
+
+void CActor::ScaleClassicBodycamInput(const CCameraBase& camera, float& yaw, float& pitch) const
+{
+	const float gain = g_bodycam_classic_aim_sensitivity;
+	if (!g_bodycam_classic || gain == 1.f || cam_active != eacFirstEye || cam_freelook != eflDisabled ||
+		!g_Alive() || (mstate_real & mcClimb) || Device.Paused() ||
+		Device.dwFrame - m_classic_bodycam_frame > 1 || camera.m_Flags.test(CCameraBase::flRelativeLink))
+		return;
+
+	auto* weapon = smart_cast<CWeapon*>(inventory().ActiveItem());
+	if (!weapon || !weapon->IsAttachedToHUD())
+		return;
+	const bool aiming = weapon->IsZoomed() || weapon->GetZRotatingFactor() > EPS_S;
+	if (aiming != m_classic_bodycam_ads)
+		return;
+
+	const float x = angle_difference_signed(camera.yaw, m_classic_bodycam_input_center.x);
+	const float y = camera.pitch - m_classic_bodycam_input_center.y;
+	if (aiming)
+	{
+		yaw = ScaleFreeAimAxis(yaw, x, m_classic_bodycam_ads_limits.x, gain);
+		pitch = ScaleFreeAimAxis(pitch, y, m_classic_bodycam_ads_limits.y, gain);
+		return;
+	}
+
+	const float radius = deg2rad(_min(g_bodycam_classic_deadzone, g_bodycam_classic_max_lag));
+	const float travel = std::hypot(yaw, pitch);
+	if (radius <= EPS_S || travel <= EPS_S)
+		return;
+
+	// Intersect this mouse step with the circular hip-fire dead zone.
+	const float ux = yaw / travel, uy = pitch / travel;
+	const float perpendicular = x * uy - y * ux;
+	const float chord = radius * radius - perpendicular * perpendicular;
+	if (chord <= 0.f)
+		return;
+	const float center = -(x * ux + y * uy);
+	const float half_chord = _sqrt(chord);
+	const float scale = ScaleFreeAimTravel(travel, center - half_chord, center + half_chord, gain) / travel;
+	yaw *= scale;
+	pitch *= scale;
+}
+
 void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
 {
 	const bool was_ads = m_classic_bodycam_ads;
@@ -803,6 +868,7 @@ void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
 		const float blend = weapon->IsZoomed() ? std::clamp(zoom, 0.f, 1.f) : 1.f;
 		const float yaw_limit = _lerp(max_lag, deg2rad(g_bodycam_classic_ads_yaw), blend);
 		const float pitch_limit = _lerp(max_lag, deg2rad(g_bodycam_classic_ads_pitch), blend);
+		m_classic_bodycam_ads_limits.set(yaw_limit, pitch_limit);
 		m_classic_bodycam_lag.set(
 			std::clamp(angle_difference_signed(m_classic_bodycam_target.x, yaw), -yaw_limit, yaw_limit),
 			std::clamp(m_classic_bodycam_target.y - pitch, -pitch_limit, pitch_limit));
@@ -821,6 +887,10 @@ void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
 		UpdateClassicBodycamHip(yaw, pitch, dt, max_lag);
 		display_roll = float(m_classic_bodycam.State().displayRoll);
 	}
+
+	// Mouse commands use the opposite angular sign from the first-eye world direction.
+	m_classic_bodycam_input_center.set(camera.yaw + angle_difference_signed(yaw, m_classic_bodycam_target.x),
+		camera.pitch + pitch - m_classic_bodycam_target.y);
 
 	// Compose over the native effectors. The actor and HUD retain the raw aim.
 	Fvector zero{}, direction, up, right;
