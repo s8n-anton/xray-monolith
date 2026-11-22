@@ -1456,25 +1456,25 @@
 		<text>Чувствительность мыши при движении оружия внутри мёртвой зоны от бедра и при прицеливании. Значение 1 соответствует обычной чувствительности.</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_deadzone">
-		<text>Мёртвая зона камеры Bodycam</text>
+		<text>Мертвая зона Free Aim</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_deadzone_desc">
 		<text>На сколько градусов оружие может повернуться от бедра, прежде чем камера начнёт следовать за ним. Ограничена максимальным отставанием камеры.</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_max_lag">
-		<text>Максимальное отставание камеры Bodycam</text>
+		<text>Максимальное отставание камеры Free Aim</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_max_lag_desc">
 		<text>Предельный угол между направлением оружия и камеры при повороте от бедра. При 0° камера сразу следует за оружием.</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_ads_yaw">
-		<text>Мёртвая зона прицела по горизонтали</text>
+		<text>Мертвая зона Free Aim в прицеле по горизонтали</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_ads_yaw_desc">
 		<text>На сколько градусов можно повернуть оружие влево или вправо, прежде чем камера последует за ним. Требует Bodycam Classic и работает с PiP. При 0° камера сразу следует за оружием по горизонтали.</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_ads_pitch">
-		<text>Мёртвая зона прицела по вертикали</text>
+		<text>Мертвая зона Free Aim в прицеле по вертикали</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_ads_pitch_desc">
 		<text>На сколько градусов можно повернуть оружие вверх или вниз, прежде чем камера последует за ним. Требует Bodycam Classic и работает с PiP. При 0° камера сразу следует за оружием по вертикали.</text>
