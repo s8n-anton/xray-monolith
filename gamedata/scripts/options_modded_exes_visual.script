@@ -5,6 +5,7 @@ local page_crosshair = options_modded_exes_crosshair.PAGE
 local page_hdr10 = options_modded_exes_hdr10.PAGE
 local page_3d_scopes = options_modded_exes_3d_scopes.PAGE
 local page_pip = options_modded_exes_pip.PAGE
+local page_bodycam = options_modded_exes_bodycam.PAGE or false
 local page_particles = options_modded_exes_particles.PAGE
 local page_graphics = options_modded_exes_graphics.PAGE
 
@@ -12,13 +13,14 @@ local page_graphics = options_modded_exes_graphics.PAGE
 options_builder.import_into(this)
 
 -- Options group
-GROUP = group {
+GROUP = filter_false(group {
 	{ id = "visual" },
 	page_graphics,
 	page_ui_hud,
 	page_crosshair,
 	page_3d_scopes,
 	page_pip,
+	page_bodycam,
 	page_particles,
 	page_hdr10,
-}
+})
