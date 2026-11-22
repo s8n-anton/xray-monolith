@@ -1,0 +1,7 @@
+--- a/gamedata/shaders/r3/bodycam_pp_meter.h
++++ b/gamedata/shaders/r3/bodycam_pp_meter.h
+@@ -31,3 +31,3 @@
+     float3 color = max(s_image.SampleLevel(smp_rtlinear, uv, 0).rgb * def_hdr, 0.0);
+-    if (!HDR10_IS_ENABLED) color = SRGBToLinear(color);
++    if (!HDR10_IS_ENABLED) color = HDR10_sRGBToLinear(color);
+     return dot(color, float3(0.2126, 0.7152, 0.0722));

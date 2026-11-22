@@ -52,6 +52,8 @@ public:
         C.r_dx10Texture("s_base0", "$user$dlss_post_source");
         C.r_dx10Texture("s_base1", "$user$dlss_post_source");
         C.r_dx10Texture("s_noise", "fx\\fx_noise2");
+        C.r_dx10Texture("bodycam_meter_tiles", r2_RT_luminance_t8);
+        C.r_dx10Texture("bodycam_dirt_mask", "fx\\bodycam_pp_dirt_mask");
         if (C.iElement == 4)
         {
             C.r_dx10Texture("s_grad0", "$user$cmap0");
