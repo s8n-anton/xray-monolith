@@ -348,8 +348,8 @@ void svpCamera()
 	extern Fvector4 ps_s3ds_param_3;
 	const bool sensor_view = Device.m_SecondViewport.electronic_sensor_active;
     const int panel_type = int(ps_s3ds_param_3.y);
-    const bool electronic_panel = ps_r__svp_electronic_live && ps_s3ds_param_3.x >= 0.5f &&
-        (panel_type == 6 || panel_type == 8);
+    const bool digital_screen = ps_s3ds_param_3.x >= 0.5f && (panel_type == 6 || panel_type == 8);
+    const bool electronic_panel = ps_r__svp_electronic_live && digital_screen;
     float panel_fraction = params.svp_disc_px / float(Device.dwHeight);
     // One reference per optic: moving the screen toward the eye must not change the sensor FOV.
     static float electronic_fraction = 0.f;
@@ -578,24 +578,24 @@ void svpCamera()
         m_W_svpcam = params.objective.radius > EPS ? params.objective.m_W : params.eyepiece.m_W;
         near_plane = 0.01f;
     }
-	// pip roll_stabilize aligns the SVP camera up to the view up, dropping mount cant/flip
-	// (0 = raw mesh tilt)
+	// Digital screens inherit the lens mesh pose, but its model scale must not reach the view matrix.
 	extern int ps_r__svp_roll_stabilize;
-	if (ps_r__svp_roll_stabilize && !sensor_view)
+	const bool stabilize_roll = ps_r__svp_roll_stabilize && !sensor_view;
+	if (digital_screen || stabilize_roll)
 	{
-		Fvector fwd, wup, right, up;
-		fwd.set(m_W_svpcam.k.x, m_W_svpcam.k.y, m_W_svpcam.k.z);
-		fwd.normalize();
-		wup.set(Device.vCameraTop.x, Device.vCameraTop.y, Device.vCameraTop.z);
-		right.crossproduct(wup, fwd);
+		Fvector fwd = m_W_svpcam.k;
+		fwd.normalize_safe();
+		const Fvector reference_up = stabilize_roll ? Device.vCameraTop : m_W_svpcam.j;
+		Fvector right, up;
+		right.crossproduct(reference_up, fwd);
 		if (right.magnitude() > EPS_S)
 		{
 			right.normalize();
 			up.crossproduct(fwd, right);
 			up.normalize();
-			m_W_svpcam.i.x = right.x; m_W_svpcam.i.y = right.y; m_W_svpcam.i.z = right.z;
-			m_W_svpcam.j.x = up.x;    m_W_svpcam.j.y = up.y;    m_W_svpcam.j.z = up.z;
-			m_W_svpcam.k.x = fwd.x;   m_W_svpcam.k.y = fwd.y;   m_W_svpcam.k.z = fwd.z;
+			m_W_svpcam.i.set(right);
+			m_W_svpcam.j.set(up);
+			m_W_svpcam.k.set(fwd);
 		}
 	}
 
@@ -645,11 +645,26 @@ void svpCamera()
 		Device.m_SecondViewport.svp_jitter_px = jpx;
 	}
 
+	Fmatrix svp_view;
+	// A transient lens pose can be singular while the magnifier is switching.
+	if (!_valid(m_W_svpcam) || !svp_view.invert_b(m_W_svpcam) || !_valid(svp_view))
+	{
+		m_W_svpcam = eyeW0;
+		svp_view = mm.mView;
+	}
+	if (!_valid(svp_proj) || !_valid(svp_proj_hud))
+	{
+		svp_proj = mm.mProject;
+		svp_proj_hud = mm.mProjectHud;
+		vFov = fov;
+		aspect = mm.mProject._11 / mm.mProject._22;
+	}
+
 	// the held dbg radius keeps the lines through a culled weapon, it zeroes on unscope
 	if (scope_debug >= 2 && (params.eyepiece.radius > EPS || params.dbg_eyepiece_r > EPS))
 		debug_scope(m_W_svpcam, vFov, (float)aspect);
 
-	Device.matrices[1].mView.invert(m_W_svpcam);
+	Device.matrices[1].mView = svp_view;
 	Device.matrices[1].mProject = svp_proj;
 	Device.matrices[1].mProjectHud = svp_proj_hud;
 
@@ -1184,9 +1199,10 @@ void CRender::deriveScopeLens()
 		p->svp_optic_epoch = svp_epoch_update(N.pVisual, radius);
 
 		// while aimed the eyepiece cannot lurch far from the camera, a stale or exo-arm pose reads
-		// double the distance and whips the fit, hold the last good pose instead
+		// double the distance and whips the fit. Hold the pose relative to the current view
+		// so a rejected lens sample cannot freeze the scope camera in world space.
 		extern int ps_r__svp_lens_reject;
-		static Fmatrix s_eyep_hold; static float s_eyep_holdr = 0.f, s_eyep_holdd = 0.f;
+		static Fmatrix s_eyep_hold_view; static float s_eyep_holdr = 0.f, s_eyep_holdd = 0.f;
 		static u32 s_eyep_frame = 0; static bool s_eyep_ok = false;
 		static u32 s_eyep_epoch = 0;
 		// a session gap or an optic swap drops the hold so the new optic's fresh pose is taken
@@ -1197,12 +1213,13 @@ void CRender::deriveScopeLens()
 		const float new_d = m_W.c.distance_to(Device.vCameraPosition);
 		if (ps_r__svp_lens_reject && s_eyep_ok && aim_x > 0.9f && new_d > s_eyep_holdd * 1.6f)
 		{
-			m_W = s_eyep_hold;
+			m_W.mul_43(Device.mInvView, s_eyep_hold_view);
 			radius = s_eyep_holdr;
 		}
 		else
 		{
-			s_eyep_hold = m_W; s_eyep_holdr = radius; s_eyep_holdd = new_d; s_eyep_ok = true;
+			s_eyep_hold_view.mul_43(Device.mView, m_W);
+			s_eyep_holdr = radius; s_eyep_holdd = new_d; s_eyep_ok = true;
 		}
 
         Fvector to_lens; to_lens.sub(m_W.c, Device.vCameraPosition);

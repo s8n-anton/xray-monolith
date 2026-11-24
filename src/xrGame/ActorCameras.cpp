@@ -35,6 +35,7 @@ ENGINE_API extern float psHUD_FOV;
 ENGINE_API extern float psHUD_FOV_def;
 BOOL g_freelook_while_reloading = 1;
 int g_bodycam_classic = 0;
+int g_bodycam_classic_weapon_only = 1;
 float g_bodycam_classic_deadzone = 0.f;
 float g_bodycam_classic_max_lag = 12.f;
 float g_bodycam_classic_sway = 1.f;
@@ -769,6 +770,12 @@ bool CActor::ClassicBodycamAdsAim(Fvector& direction) const
 
 namespace
 {
+	bool ClassicFreeAimAllowed(CWeapon* weapon)
+	{
+		return !g_bodycam_classic_weapon_only || (weapon && weapon->IsAttachedToHUD()
+			&& !weapon->cast_weapon_binoculars() && xr_strcmp(weapon->cNameSect().c_str(), "rw_emptyhands") != 0);
+	}
+
 	// Input outside the window keeps its usual gain, including the remainder of a step that exits it.
 	float ScaleFreeAimTravel(float travel, float enter, float exit, float gain)
 	{
@@ -812,7 +819,7 @@ void CActor::ScaleClassicBodycamInput(const CCameraBase& camera, float& yaw, flo
 		return;
 
 	auto* weapon = smart_cast<CWeapon*>(inventory().ActiveItem());
-	if (!weapon || !weapon->IsAttachedToHUD())
+	if (!weapon || !weapon->IsAttachedToHUD() || !ClassicFreeAimAllowed(weapon))
 		return;
 	const bool aiming = weapon->IsZoomed() || weapon->GetZRotatingFactor() > EPS_S;
 	if (aiming != m_classic_bodycam_ads)
@@ -850,8 +857,9 @@ void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
 	const bool was_ads = m_classic_bodycam_ads;
 	m_classic_bodycam_ads = false;
 	auto* weapon = smart_cast<CWeapon*>(inventory().ActiveItem());
+	const bool free_aim = ClassicFreeAimAllowed(weapon);
 	const float zoom = weapon ? weapon->GetZRotatingFactor() : 0.f;
-	const bool aiming = weapon && (weapon->IsZoomed() || zoom > EPS_S);
+	const bool aiming = free_aim && weapon && (weapon->IsZoomed() || zoom > EPS_S);
 	const bool ads_enabled = aiming && (g_bodycam_classic_ads_yaw > 0.f || g_bodycam_classic_ads_pitch > 0.f)
 		&& weapon->IsAttachedToHUD() && !weapon->ZoomTexture();
 	if ((aiming && !ads_enabled) || !g_Alive() || cam_freelook != eflDisabled || (mstate_real & mcClimb) || Device.Paused())
@@ -871,7 +879,8 @@ void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
 	}
 	m_classic_bodycam_frame = Device.dwFrame;
 
-	const float max_lag = deg2rad(g_bodycam_classic_max_lag);
+	// A zero lag limit keeps camera roll active without separating the view from the aim.
+	const float max_lag = free_aim ? deg2rad(g_bodycam_classic_max_lag) : 0.f;
 	float display_roll;
 	if (ads_enabled)
 	{

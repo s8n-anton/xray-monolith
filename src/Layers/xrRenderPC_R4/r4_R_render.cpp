@@ -111,6 +111,7 @@ void CRender::Render()
     GMBase.RGraph.mapHUDNativeUi.clear();
     GMBase.RGraph.mapGraWorldLasers.clear();
     GMBase.RGraph.mapGraHudLasers.clear();
+    GMBase.RGraph.hasNativeLaser = false;
     GMBase.RGraph.hasNativeHudAttachments = false;
 	PIX_EVENT_C(CRender_Render, dx10_marker_frame);
 	dx10_annotate_frame();

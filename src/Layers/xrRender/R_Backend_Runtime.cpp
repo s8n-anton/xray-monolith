@@ -78,6 +78,11 @@ void CBackend::OnFrameBegin()
 void CBackend::Invalidate()
 {
 #if defined(USE_DX11) && RENDER == R_R4
+    // A viewport switch invalidates the cache without clearing the D3D context.
+    // Unbind optional stages before forgetting them: a later null bind would be skipped.
+    set_GS(nullptr);
+    set_HS(nullptr);
+    set_DS(nullptr);
     temporal_bound_vertex = nullptr;
     temporal_bound_pixel = nullptr;
     pRT[4] = nullptr;

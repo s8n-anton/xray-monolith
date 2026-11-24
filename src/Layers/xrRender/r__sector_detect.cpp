@@ -104,53 +104,42 @@ IRender_Sector* CRender::detectSector(const Fvector& P, Fvector& dir)
 
 	sectors_detect_xrc.ray_options(CDB::OPT_ONLYNEAREST);
 	// Portals model
-	int id1 = -1;
-	float range1 = 500.f;
+	CPortal* portal = nullptr;
+	float portal_range = 500.f;
 	if (rmPortals)
 	{
-		sectors_detect_xrc.ray_query(rmPortals, P, dir, range1);
+		sectors_detect_xrc.ray_query(rmPortals, P, dir, portal_range);
 		if (sectors_detect_xrc.r_count())
 		{
-			CDB::RESULT* RP1 = sectors_detect_xrc.r_begin();
-			id1 = RP1->id;
-			range1 = RP1->range;
+			const auto& hit = *sectors_detect_xrc.r_begin();
+			if (hit.id >= 0 && hit.id < rmPortals->get_tris_count())
+			{
+				const u32 index = rmPortals->get_tris()[hit.id].dummy;
+				if (index < Portals.size())
+				{
+					portal = static_cast<CPortal*>(Portals[index]);
+					if (portal)
+						portal_range = hit.range;
+				}
+			}
 		}
 	}
 
-	// Geometry model
-	int id2 = -1;
-	float range2 = range1;
-	sectors_detect_xrc.ray_query(g_pGameLevel->ObjectSpace.GetStaticModel(), P, dir, range2);
+	// Geometry and portal hit IDs refer to different models.
+	const auto* geometry = g_pGameLevel->ObjectSpace.GetStaticModel();
+	sectors_detect_xrc.ray_query(geometry, P, dir, portal_range);
 	if (sectors_detect_xrc.r_count())
 	{
-		CDB::RESULT* RP2 = sectors_detect_xrc.r_begin();
-		id2 = RP2->id;
-		range2 = RP2->range;
+		const auto& hit = *sectors_detect_xrc.r_begin();
+		if ((!portal || hit.range + EPS < portal_range) && hit.id >= 0 && hit.id < geometry->get_tris_count())
+		{
+			const u32 sector = geometry->get_tris()[hit.id].sector;
+			if (sector < Sectors.size())
+				return getSector(sector);
+		}
 	}
 
-	// Select ID
-	int ID;
-	if (id1 >= 0)
-	{
-		if (id2 >= 0) ID = (range1 <= range2 + EPS) ? id1 : id2; // both was found
-		else ID = id1; // only id1 found
-	}
-	else if (id2 >= 0) ID = id2; // only id2 found
-	else return 0;
-
-	if (ID == id1)
-	{
-		// Take sector, facing to our point from portal
-		CDB::TRI* pTri = rmPortals->get_tris() + ID;
-		CPortal* pPortal = (CPortal*)Portals[pTri->dummy];
-		return pPortal->getSectorFacing(P);
-	}
-	else
-	{
-		// Take triangle at ID and use it's Sector
-		CDB::TRI* pTri = g_pGameLevel->ObjectSpace.GetStaticTris() + ID;
-		return getSector(pTri->sector);
-	}
+	return portal ? portal->getSectorFacing(P) : nullptr;
 }
 
 void CRender::detectSectors_sphere(CSector* sector, FixedSet<IRender_Sector*>& m_sectors, const Fvector& b_center, const Fvector& b_dim)

@@ -1,0 +1,18 @@
+--- a/gamedata/scripts/field_ident_hud.script
++++ b/gamedata/scripts/field_ident_hud.script
+@@ -528,12 +528,13 @@
+     local center = target:center(false)
+     local offset = vector():set(center):sub(camera.cam_pos)
+     local range = offset:magnitude()
+-    if range < 0.02 or offset:normalize():dotproduct(camera.cam_dir) < options.focus_dot then
++    local still_aimed = direct and aimed:id() == focus.id
++    -- The camera angle limits retained focus after the aiming ray leaves the target.
++    if range < 0.02 or (not still_aimed and offset:normalize():dotproduct(camera.cam_dir) < options.focus_dot) then
+         clear_focus()
+         return
+     end
+ 
+-    local still_aimed = direct and aimed:id() == focus.id
+     if not still_aimed and not clear_ray(camera.cam_pos, center, range, focus.id) then
+         marker = nil
+         focus.next_scan = now + options.scan_interval

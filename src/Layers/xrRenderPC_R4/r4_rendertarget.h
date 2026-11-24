@@ -424,7 +424,6 @@ public:
 	ref_shader s_dlss_copy;
 	ref_texture t_dlss_scene_depth;
 	bool reported_native_ui = false;
-    bool reported_native_lasers = false; // One diagnostic per target lifetime.
 	ref_rt rt_dlss_post_source;
 	ref_rt rt_dlss_post_color;
 	ref_rt rt_gra_thermal_overlay;
@@ -499,7 +498,7 @@ public:
 	void phase_dof();
 	void phase_gasmask_drops();
 	void phase_gasmask_dudv();
-	void phase_nightvision();
+	void phase_nightvision(bool match_dlss_palette = false);
 	void phase_fakescope(); //crookr
 	void phase_heatvision(); //--DSR-- HeatVision
 	void phase_3DSSReticle_temporal();

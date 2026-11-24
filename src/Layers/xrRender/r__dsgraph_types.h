@@ -253,6 +253,7 @@ namespace R_dsgraph
 #ifdef USE_DX11
         mapDSGraphItems<float, true> mapHUDNativeUi;
         mapDSGraphItems<float, true> mapGraWorldLasers, mapGraHudLasers;
+        bool hasNativeLaser = false;
         bool hasNativeHudAttachments = false;
 #endif
 		mapSorted<float, true, false, false, false> mapHUDSorted;
@@ -339,6 +340,7 @@ namespace R_dsgraph
                 mapHUDNativeUi.clear_and_free();
                 mapGraWorldLasers.clear_and_free();
                 mapGraHudLasers.clear_and_free();
+                hasNativeLaser = false;
 #endif
 				mapHUDSorted.Wmark.clear_and_free();
 				mapHUDSorted.Emissive.clear_and_free();
@@ -364,6 +366,7 @@ namespace R_dsgraph
                 mapHUDNativeUi.clear();
                 mapGraWorldLasers.clear();
                 mapGraHudLasers.clear();
+                hasNativeLaser = false;
 #endif
 				mapHUDSorted.Wmark.clear();
 				mapHUDSorted.Emissive.clear();

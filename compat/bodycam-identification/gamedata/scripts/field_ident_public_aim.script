@@ -1,11 +1,18 @@
 local aim_pose
+local eShowing, eHiding, eHidden = 1, 2, 3
+
+local function key_held(key)
+    if not key or key <= 0 then return false end
+    local state = key_state(key)
+    -- The engine exports Win32 BOOL as a number, and Lua treats zero as true.
+    return state == 1 or state == true
+end
 
 local function freelook_held()
     local binding = key_bindings and key_bindings.kFREELOOK
     if not (binding and bind_to_dik and key_state) then return false end
     local primary, secondary = bind_to_dik(binding, 0), bind_to_dik(binding, 1)
-    return (primary and primary > 0 and key_state(primary))
-        or (secondary and secondary > 0 and key_state(secondary))
+    return key_held(primary) or key_held(secondary)
 end
 
 local function pick(actor)
@@ -19,14 +26,14 @@ local function pick(actor)
         or get_console():get_integer("g_bodycam_classic") ~= 1 then
         return target_at()
     end
-    if weapon:IsZoomed() and not (first_person.ads_free_aim_active and first_person.ads_free_aim_active()) then
+    local state = item.get_state and item:get_state()
+    if state == eShowing or state == eHiding or state == eHidden
+        or not first_person.get_pose("camera_aim", -1, "", aim_pose) then
         return target_at()
     end
 
-    local state = item.get_state and item:get_state()
-    if state == 2 or state == 3 or state == 4
-        or not first_person.get_pose("camera_aim", -1, "", aim_pose) then
-        return target_at()
+    if weapon:IsZoomed() and not (first_person.ads_free_aim_active and first_person.ads_free_aim_active()) then
+        return target_at() or target_at(ETraceTarget.Weapon)
     end
 
     -- The HUD pick already traces the animated barrel and handles visibility materials.

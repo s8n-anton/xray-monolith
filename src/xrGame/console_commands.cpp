@@ -174,6 +174,7 @@ extern BOOL useNewZoomDeltaAlgorithm;
 extern BOOL g_aimmode_remember;
 extern BOOL g_freelook_while_reloading;
 extern int g_bodycam_classic;
+extern int g_bodycam_classic_weapon_only;
 extern float g_bodycam_classic_deadzone;
 extern float g_bodycam_classic_max_lag;
 extern float g_bodycam_classic_sway;
@@ -3461,6 +3462,7 @@ void CCC_RegisterCommands()
 	// Allows freelook during reload animations
 	CMD4(CCC_Integer, "freelook_while_reloading", &g_freelook_while_reloading, 0, 1);
 	CMD4(CCC_Integer, "g_bodycam_classic", &g_bodycam_classic, 0, 1);
+	CMD4(CCC_Integer, "g_bodycam_classic_weapon_only", &g_bodycam_classic_weapon_only, 0, 1);
 	CMD4(CCC_Float, "g_bodycam_classic_deadzone", &g_bodycam_classic_deadzone, 0.f, 10.f);
 	CMD4(CCC_Float, "g_bodycam_classic_max_lag", &g_bodycam_classic_max_lag, 0.f, 30.f);
 	CMD4(CCC_Float, "g_bodycam_classic_sway", &g_bodycam_classic_sway, 0.f, 1.f);

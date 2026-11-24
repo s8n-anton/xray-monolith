@@ -1449,6 +1449,12 @@
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_sway_desc">
 		<text>Сила наклона камеры Bodycam Classic при поворотах и движении вбок. 0 отключает наклон, 1 оставляет полную силу.</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_weapon_only">
+		<text>Включить Free Aim только для оружия</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_weapon_only_desc">
+		<text>Free Aim работает, пока в руках оружие. Покачивание камеры доступно с биноклем, болтом, детектором и пустыми руками.</text>
+	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_aim_sensitivity">
 		<text>Чувствительность оружия Bodycam</text>
 	</string>

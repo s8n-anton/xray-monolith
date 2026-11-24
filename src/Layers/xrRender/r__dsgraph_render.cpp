@@ -570,16 +570,20 @@ void CDSGraphManager::r_dsgraph_extract_native_ui()
 
 void CDSGraphManager::r_dsgraph_extract_native_lasers()
 {
-    const auto isNativeOverlay = [](const auto& item, bool hud)
+    const auto isNativeOverlay = [this](const auto& item, bool hud)
     {
+        bool reflex = false;
         for (const auto& pass : item.pSE->passes)
         {
             const char* name = pass->ps ? pass->ps->cName.c_str() : nullptr;
-            if (name && (!strncmp(name, "models_laserbeam", sizeof("models_laserbeam") - 1) ||
-                (hud && dlss::IsReflexOverlayShader(name))))
+            if (name && !strncmp(name, "models_laserbeam", sizeof("models_laserbeam") - 1))
+            {
+                RGraph.hasNativeLaser = true;
                 return true;
+            }
+            reflex |= name && hud && dlss::IsReflexOverlayShader(name);
         }
-        return false;
+        return reflex;
     };
 
     auto& hud = RGraph.mapHUDSorted;

@@ -16,5 +16,6 @@ function normal(shader, t_base, t_second, t_detail)
 	shader:dx10texture("s_heat_map", "wpn\\scope_utility\\heat_map")
 	shader:dx10texture("s_svp_rain", "fx\\svp_rain")
 	shader:dx10sampler("smp_base")
+	shader:dx10sampler("smp_nofilter")
 	shader:dx10sampler("smp_rtlinear");
 end
