@@ -446,7 +446,7 @@ public:
 	void phase_dof();
 	void phase_gasmask_drops();
 	void phase_gasmask_dudv();
-	void phase_nightvision();
+	void phase_nightvision(bool match_dlss_palette = false);
 	void phase_fakescope(); //crookr
 	void phase_heatvision(); //--DSR-- HeatVision
 	void phase_3DSSReticle_temporal();

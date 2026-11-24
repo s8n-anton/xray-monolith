@@ -254,7 +254,6 @@ void CRenderTarget::phase_dlss_postprocess()
 	vertices[3].set(w, 0, EPS_S, 1, 0xffffffff, 1, 0);
 	RCache.Vertex.Unlock(4, g_combine->vb_stride);
 	// Fuse optional CAS into the existing resolve draw: no extra target or copy.
-	// Zero retains the original copy shader; fallback/scope frames are unsharpened.
 	const bool sharpen = dlssOutput && !dlss::UsesFsr() && ps_r_dlss_sharpness > 0.0f;
 	RCache.set_Element(s_dlss_copy->E[dlssOutput ? (sharpen ? 2 : 0) : 1]);
 	if (sharpen) RCache.set_c("gra_sharpening", ps_r_dlss_sharpness, 0.f, 0.f, 0.f);
@@ -276,7 +275,8 @@ void CRenderTarget::phase_dlss_postprocess()
     RCache.InvalidateAfterCommandList();
     u_setrt(rt_dlss_post_source, nullptr, nullptr, HW.pBaseZB);
 
-	if (RImplementation.mapGraWorldLasers.size() || RImplementation.mapGraHudLasers.size())
+	const bool native_lasers = RImplementation.mapGraWorldLasers.size() || RImplementation.mapGraHudLasers.size();
+	if (native_lasers)
 	{
 		RCache.set_CullMode(CULL_CCW);
 		RCache.set_Stencil(FALSE);
@@ -306,7 +306,23 @@ void CRenderTarget::phase_dlss_postprocess()
 		phase_gasmask_dudv();
 		if (ps_r2_drops_control.x > 0) phase_gasmask_drops();
 	}
-	if (ps_r2_nightvision > 0) phase_nightvision();
+	if (ps_r2_nightvision > 0)
+	{
+		if (RImplementation.hasNativeLaser)
+		{
+			// NVG blur reads the reconstructed color with the late laser already drawn.
+			// Keep the scene-sized viewport so the existing smaller blur targets are filled.
+			gra_temporal::DisplayColor(rt_Generic_0->pTexture._get(), rt_dlss_post_source->pTexture->get_SRView());
+			RCache.InvalidateAfterCommandList();
+			set_viewport_size(HW.pContext, float(rt_Generic_0->dwWidth), float(rt_Generic_0->dwHeight));
+			phase_blur();
+			gra_temporal::DisplayColor(nullptr, nullptr);
+			RCache.InvalidateAfterCommandList();
+			// The active target is still the 1/8-size blur buffer.
+			set_viewport_size(HW.pContext, w, h);
+		}
+		phase_nightvision(dlssOutput && !dlss::UsesFsr() && !RImplementation.o.dx11_hdr10);
+	}
 	if (ps_r2_heatvision > 0) phase_heatvision();
 	if (scope_fake_enabled) phase_fakescope();
 }

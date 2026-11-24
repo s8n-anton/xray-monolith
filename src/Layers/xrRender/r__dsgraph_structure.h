@@ -49,6 +49,7 @@ public:
 #if RENDER == R_R4
 	R_dsgraph::mapSorted_T mapGraWorldLasers;
 	R_dsgraph::mapSorted_T mapGraHudLasers;
+	bool hasNativeLaser = false;
 #endif
 #if defined(USE_DX11)
 	R_dsgraph::mapScopeHUD_T mapScopeHUD;	//  Redotix99: for 3D Shader Based Scopes

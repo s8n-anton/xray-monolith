@@ -8,6 +8,7 @@
 
 #include "pch_script.h"
 #include "../xrEngine/UnderFirePostprocess.h"
+#include "../xrEngine/CameraBase.h"
 #include "level.h"
 #include "actor.h"
 #include "script_game_object.h"
@@ -2573,8 +2574,47 @@ void take_screenshot(LPCSTR path, Fvector2 dimensions, IRender_interface::DxEnco
 
 extern void open_originals_link();
 
+namespace
+{
+	struct FirstPersonAimPose
+	{
+		Fvector position{};
+		Fvector forward{};
+	};
+
+	bool get_first_person_pose(LPCSTR kind, int slot, LPCSTR name, FirstPersonAimPose& pose)
+	{
+		if (!kind || xr_strcmp(kind, "camera_aim") || slot != -1 || !name || *name || !g_pGameLevel)
+			return false;
+		auto* actor = Actor();
+		if (!actor || !actor->g_Alive() || Level().CurrentViewEntity() != actor ||
+			Level().CurrentControlEntity() != actor || actor->cam_Active() != actor->cam_FirstEye())
+			return false;
+		const auto* camera = actor->cam_FirstEye();
+		pose.position = camera->vPosition;
+		pose.forward = camera->vDirection;
+		return true;
+	}
+
+	bool first_person_ads_free_aim_active()
+	{
+		auto* actor = g_pGameLevel ? smart_cast<CActor*>(Level().CurrentViewEntity()) : nullptr;
+		Fvector direction;
+		return actor && actor->ClassicBodycamAdsAim(direction);
+	}
+}
+
 void CLevel::script_register(lua_State* L)
 {
+	module(L, "first_person")
+	[
+		class_<FirstPersonAimPose>("pose")
+			.def(constructor<>())
+			.def_readonly("position", &FirstPersonAimPose::position)
+			.def_readonly("forward", &FirstPersonAimPose::forward),
+		def("get_pose", &get_first_person_pose),
+		def("ads_free_aim_active", &first_person_ads_free_aim_active)
+	];
 	module(L)
 		[
 			class_<CEnvDescriptor>("CEnvDescriptor")

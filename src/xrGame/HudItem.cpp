@@ -1035,13 +1035,16 @@ void CHudItem::ApplyAimModifiers(Fmatrix& matrix)
 	bool aimpos = HUD().AimposActive();
 	if (!aimpos)
 	{
+		Fvector aim_direction = hud_pick.defs.dir;
+		if (pActor && GetHUDmode() && object().H_Parent() == pActor)
+			pActor->ClassicBodycamAdsAim(aim_direction);
 		// Cache position
 		Fvector pos = matrix.c;
 
 		// Aim toward the hud pick's endpoint
 		Fvector target = Fvector().mad(
 			hud_pick.defs.start,
-			hud_pick.defs.dir,
+			aim_direction,
 			hud_pick.defs.range
 		);
 		Fvector delta = Fvector().sub(target, pos).normalize();

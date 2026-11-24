@@ -9,6 +9,7 @@
 #include "Car.h"
 
 #include "Weapon.h"
+#include "WeaponBinoculars.h"
 #include "Inventory.h"
 
 //#include "SleepEffector.h"
@@ -34,6 +35,14 @@ class CFPCamEffector;
 ENGINE_API extern float psHUD_FOV;
 ENGINE_API extern float psHUD_FOV_def;
 BOOL g_freelook_while_reloading = 1;
+int g_bodycam_classic = 0;
+int g_bodycam_classic_weapon_only = 1;
+float g_bodycam_classic_deadzone = 0.f;
+float g_bodycam_classic_max_lag = 12.f;
+float g_bodycam_classic_sway = 1.f;
+float g_bodycam_classic_aim_sensitivity = 1.f;
+float g_bodycam_classic_ads_yaw = 0.f;
+float g_bodycam_classic_ads_pitch = 0.f;
 
 void CActor::cam_Set(EActorCameras style)
 {
@@ -739,8 +748,247 @@ void CActor::cam_Update(float dt, float fFOV)
 		if (eacFirstEye == cam_active && !Level().Cameras().GetCamEffector(cefDemo) && !Device.m_SecondViewport.IsSVPActive())
 		{
 			Cameras().ApplyDevice(_viewport_near);
+			if (g_bodycam_classic)
+				UpdateClassicBodycam(*C, dt);
 		}
 	}
+}
+
+bool CActor::ClassicBodycamAdsAim(Fvector& direction) const
+{
+	if (!g_bodycam_classic || !m_classic_bodycam_ads || cam_active != eacFirstEye ||
+		Device.dwFrame - m_classic_bodycam_frame > 1)
+		return false;
+	direction = m_classic_bodycam_ads_direction;
+	return true;
+}
+
+namespace
+{
+	bool ClassicFreeAimAllowed(CWeapon* weapon)
+	{
+		return !g_bodycam_classic_weapon_only || (weapon && weapon->IsAttachedToHUD()
+			&& !smart_cast<CWeaponBinoculars*>(weapon) && xr_strcmp(weapon->cNameSect().c_str(), "rw_emptyhands") != 0);
+	}
+
+	// Input outside the window keeps its usual gain, including the remainder of a step that exits it.
+	float ScaleFreeAimTravel(float travel, float enter, float exit, float gain)
+	{
+		enter = _max(0.f, enter);
+		if (exit <= enter || travel <= enter)
+			return travel;
+		const float input_inside = _min(travel - enter, (exit - enter) / gain);
+		return travel + (gain - 1.f) * input_inside;
+	}
+
+	float ScaleFreeAimAxis(float motion, float offset, float limit, float gain)
+	{
+		if (limit <= EPS_S || motion == 0.f)
+			return motion;
+		const float along_motion = motion > 0.f ? offset : -offset;
+		const float travel = ScaleFreeAimTravel(_abs(motion), -limit - along_motion, limit - along_motion, gain);
+		return std::copysign(travel, motion);
+	}
+
+	float FreeAimSweepStep(float half_width, float dt)
+	{
+		constexpr float crossing_seconds = 0.20f;
+		const float speed = _max(deg2rad(20.f), 2.f * half_width / crossing_seconds);
+		return speed * g_bodycam_classic_aim_sensitivity * dt;
+	}
+
+	float AdvanceAdsFreeAimLag(float current, float wanted, float limit, float dt)
+	{
+		current = std::clamp(current, -limit, limit);
+		const float step = FreeAimSweepStep(limit, dt);
+		return current + std::clamp(wanted - current, -step, step);
+	}
+}
+
+void CActor::ScaleClassicBodycamInput(const CCameraBase& camera, float& yaw, float& pitch) const
+{
+	const float gain = g_bodycam_classic_aim_sensitivity;
+	if (!g_bodycam_classic || gain == 1.f || cam_active != eacFirstEye || cam_freelook != eflDisabled ||
+		!g_Alive() || (mstate_real & mcClimb) || Device.Paused() ||
+		Device.dwFrame - m_classic_bodycam_frame > 1 || camera.m_Flags.test(CCameraBase::flRelativeLink))
+		return;
+
+	auto* weapon = smart_cast<CWeapon*>(inventory().ActiveItem());
+	if (!weapon || !weapon->IsAttachedToHUD() || !ClassicFreeAimAllowed(weapon))
+		return;
+	const bool aiming = weapon->IsZoomed() || weapon->GetZRotatingFactor() > EPS_S;
+	if (aiming != m_classic_bodycam_ads)
+		return;
+
+	const float x = angle_difference_signed(camera.yaw, m_classic_bodycam_input_center.x);
+	const float y = camera.pitch - m_classic_bodycam_input_center.y;
+	if (aiming)
+	{
+		yaw = ScaleFreeAimAxis(yaw, x, m_classic_bodycam_ads_limits.x, gain);
+		pitch = ScaleFreeAimAxis(pitch, y, m_classic_bodycam_ads_limits.y, gain);
+		return;
+	}
+
+	const float radius = deg2rad(_min(g_bodycam_classic_deadzone, g_bodycam_classic_max_lag));
+	const float travel = std::hypot(yaw, pitch);
+	if (radius <= EPS_S || travel <= EPS_S)
+		return;
+
+	// Intersect this mouse step with the circular hip-fire dead zone.
+	const float ux = yaw / travel, uy = pitch / travel;
+	const float perpendicular = x * uy - y * ux;
+	const float chord = radius * radius - perpendicular * perpendicular;
+	if (chord <= 0.f)
+		return;
+	const float center = -(x * ux + y * uy);
+	const float half_chord = _sqrt(chord);
+	const float scale = ScaleFreeAimTravel(travel, center - half_chord, center + half_chord, gain) / travel;
+	yaw *= scale;
+	pitch *= scale;
+}
+
+void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
+{
+	const bool was_ads = m_classic_bodycam_ads;
+	m_classic_bodycam_ads = false;
+	auto* weapon = smart_cast<CWeapon*>(inventory().ActiveItem());
+	const bool free_aim = ClassicFreeAimAllowed(weapon);
+	const float zoom = weapon ? weapon->GetZRotatingFactor() : 0.f;
+	const bool aiming = free_aim && weapon && (weapon->IsZoomed() || zoom > EPS_S);
+	const bool ads_enabled = aiming && (g_bodycam_classic_ads_yaw > 0.f || g_bodycam_classic_ads_pitch > 0.f)
+		&& weapon->IsAttachedToHUD() && !weapon->ZoomTexture();
+	if ((aiming && !ads_enabled) || !g_Alive() || cam_freelook != eflDisabled || (mstate_real & mcClimb) || Device.Paused())
+	{
+		m_classic_bodycam.Reset();
+		return;
+	}
+
+	float yaw, pitch;
+	camera.vDirection.getHP(yaw, pitch);
+	const bool consecutive = Device.dwFrame - m_classic_bodycam_frame == 1;
+	if (!consecutive || dt <= 0.f || dt > BodycamReference::kClassicMaxFrameSeconds)
+	{
+		m_classic_bodycam.Reset();
+		m_classic_bodycam_target.set(yaw, pitch);
+		m_classic_bodycam_lag.set(0.f, 0.f);
+	}
+	m_classic_bodycam_frame = Device.dwFrame;
+
+	// A zero lag limit keeps camera roll active without separating the view from the aim.
+	const float max_lag = free_aim ? deg2rad(g_bodycam_classic_max_lag) : 0.f;
+	float display_roll;
+	if (ads_enabled)
+	{
+		if (!was_ads)
+			m_classic_bodycam_target.set(yaw + m_classic_bodycam_lag.x, pitch + m_classic_bodycam_lag.y);
+
+		// Keep the view inside the shrinking ADS window throughout the raise animation.
+		const float blend = weapon->IsZoomed() ? std::clamp(zoom, 0.f, 1.f) : 1.f;
+		const float yaw_limit = _lerp(max_lag, deg2rad(g_bodycam_classic_ads_yaw), blend);
+		const float pitch_limit = _lerp(max_lag, deg2rad(g_bodycam_classic_ads_pitch), blend);
+		m_classic_bodycam_ads_limits.set(yaw_limit, pitch_limit);
+		const float wanted_yaw = std::clamp(angle_difference_signed(m_classic_bodycam_target.x, yaw), -yaw_limit, yaw_limit);
+		const float wanted_pitch = std::clamp(m_classic_bodycam_target.y - pitch, -pitch_limit, pitch_limit);
+		m_classic_bodycam_target.set(yaw + wanted_yaw, pitch + wanted_pitch);
+
+		// Keep the input window anchored independently of the displayed HUD sweep.
+		m_classic_bodycam_lag.set(
+			AdvanceAdsFreeAimLag(m_classic_bodycam_lag.x, wanted_yaw, yaw_limit, dt),
+			AdvanceAdsFreeAimLag(m_classic_bodycam_lag.y, wanted_pitch, pitch_limit, dt));
+		display_roll = float(m_classic_bodycam.State().displayRoll) * (1.f - blend);
+		m_classic_bodycam_ads_direction = Device.vCameraDirection;
+		m_classic_bodycam_ads = true;
+	}
+	else
+	{
+		if (was_ads && consecutive)
+		{
+			m_classic_bodycam_target.set(yaw, pitch);
+			m_classic_bodycam.Seed(yaw, pitch, yaw + m_classic_bodycam_lag.x, pitch + m_classic_bodycam_lag.y);
+		}
+		UpdateClassicBodycamHip(yaw, pitch, dt, max_lag);
+		display_roll = float(m_classic_bodycam.State().displayRoll);
+	}
+
+	// Mouse commands use the opposite angular sign from the first-eye world direction.
+	m_classic_bodycam_input_center.set(camera.yaw + angle_difference_signed(yaw, m_classic_bodycam_target.x),
+		camera.pitch + pitch - m_classic_bodycam_target.y);
+
+	// Compose over the native effectors. The actor and HUD retain the raw aim.
+	Fvector zero{}, direction, up, right;
+	Fmatrix raw, visual, effectors, inverse, delta, view, roll;
+	direction.setHP(yaw, pitch);
+	Fvector::generate_orthonormal_basis_normalized(direction, up, right);
+	raw.set(right, up, direction, zero);
+	direction.setHP(yaw + m_classic_bodycam_lag.x, pitch + m_classic_bodycam_lag.y);
+	Fvector::generate_orthonormal_basis_normalized(direction, up, right);
+	visual.set(right, up, direction, zero);
+	inverse.invert(raw);
+	delta.mul_43(inverse, visual);
+	Cameras().camera_Matrix(effectors);
+	view.mul_43(effectors, delta);
+	roll.rotateZ(deg2rad(display_roll * g_bodycam_classic_sway));
+	view.mulB_43(roll);
+
+	Device.vCameraRight.set(view.i);
+	Device.vCameraTop.set(view.j);
+	Device.vCameraDirection.set(view.k);
+	Device.mView.build_camera_dir(Device.vCameraPosition, Device.vCameraDirection, Device.vCameraTop);
+	Device.mInvView.invert(Device.mView);
+}
+
+void CActor::UpdateClassicBodycamHip(float yaw, float pitch, float dt, float max_lag)
+{
+	const float deadzone = _min(deg2rad(g_bodycam_classic_deadzone), max_lag);
+	const float target_yaw_delta = angle_difference_signed(yaw, m_classic_bodycam_target.x);
+	const float target_pitch_delta = pitch - m_classic_bodycam_target.y;
+	const float target_delta = std::hypot(target_yaw_delta, target_pitch_delta);
+	if (target_delta > deadzone)
+	{
+		const float blend = deadzone / target_delta;
+		m_classic_bodycam_target.set(yaw - target_yaw_delta * blend, pitch - target_pitch_delta * blend);
+	}
+
+	BodycamReference::ClassicFollowInput input;
+	input.yaw = m_classic_bodycam_target.x;
+	input.pitch = m_classic_bodycam_target.y;
+	input.dt = dt;
+	input.enabled = true;
+	input.strafe = ((mstate_real & mcRStrafe) != 0) - ((mstate_real & mcLStrafe) != 0);
+	input.leaningPressed = (mstate_real & mcLookout) != 0;
+	const auto& velocity = character_physics_support()->movement()->GetVelocity();
+	input.speedMetres = std::hypot(velocity.x, velocity.z);
+	const auto follow = m_classic_bodycam.Update(input);
+	if (!follow.ownsFollow)
+	{
+		m_classic_bodycam_lag.set(0.f, 0.f);
+		return;
+	}
+
+	const float lag_yaw = angle_difference_signed(float(follow.cameraYaw), yaw);
+	const float lag_pitch = float(follow.cameraPitch) - pitch;
+	const float lag = std::hypot(lag_yaw, lag_pitch);
+	const float lag_scale = lag > max_lag ? max_lag / lag : 1.f;
+	const float wanted_yaw = lag_yaw * lag_scale;
+	const float wanted_pitch = lag_pitch * lag_scale;
+	if (deadzone > EPS_S)
+	{
+		// Limit how fast the HUD can cross the free zone while the camera catches up.
+		const float max_step = FreeAimSweepStep(deadzone, dt);
+		const float delta_yaw = wanted_yaw - m_classic_bodycam_lag.x;
+		const float delta_pitch = wanted_pitch - m_classic_bodycam_lag.y;
+		const float delta = std::hypot(delta_yaw, delta_pitch);
+		const float step = delta > max_step ? max_step / delta : 1.f;
+		m_classic_bodycam_lag.x += delta_yaw * step;
+		m_classic_bodycam_lag.y += delta_pitch * step;
+
+		// A change to the console limit still applies on the next frame.
+		const float applied_lag = std::hypot(m_classic_bodycam_lag.x, m_classic_bodycam_lag.y);
+		if (applied_lag > max_lag)
+			m_classic_bodycam_lag.mul(max_lag / applied_lag);
+	}
+	else
+		m_classic_bodycam_lag.set(wanted_yaw, wanted_pitch);
 }
 
 // shot effector stuff

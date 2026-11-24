@@ -467,17 +467,14 @@ void CActor::IR_OnMouseMove(int dx, int dy)
 	const float LookFactor = GetLookFactor();
 
 	CCameraBase* C = cameras[cam_active];
-    float scale = (C->f_fov / g_fov) * (psMouseSens * sens_multiple) * psMouseSensScale / 50.f / LookFactor;
+	const float scale = (C->f_fov / g_fov) * (psMouseSens * sens_multiple) * psMouseSensScale / 50.f / LookFactor;
+	float yaw = float(dx) * scale;
+	float pitch = (psMouseInvert.test(1) ? -1.f : 1.f) * float(dy) * scale * psMouseSensVerticalK * 3.f / 4.f;
+	ScaleClassicBodycamInput(*C, yaw, pitch);
 	if (dx)
-	{
-		float d = float(dx) * scale;
-		cam_Active()->Move((d < 0) ? kLEFT : kRIGHT, _abs(d));
-	}
+		C->Move(yaw < 0.f ? kLEFT : kRIGHT, _abs(yaw));
 	if (dy)
-	{
-		float d = ((psMouseInvert.test(1)) ? -1 : 1) * float(dy) * scale * psMouseSensVerticalK * 3.f / 4.f;
-		cam_Active()->Move((d > 0) ? kUP : kDOWN, _abs(d));
-	}
+		C->Move(pitch > 0.f ? kUP : kDOWN, _abs(pitch));
 }
 
 #include "HudItem.h"

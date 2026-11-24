@@ -1435,4 +1435,58 @@
 	<string id="ui_mm_modded_exes_optimizations_unstable_text">
 		<text>Options below are unstable and will lead to bugs and crashes, enabling them is not recommended</text>
 	</string>
+	<string id="ui_mm_menu_bodycam">
+		<text>Bodycam</text>
+	</string>
+	<string id="ui_mm_bodycam_modded_exes">
+		<text>Bodycam</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic">
+		<text>Bodycam Classic camera</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_desc">
+		<text>Enables camera lag and roll from the hip. Set the aiming dead zones to enable Free Aim while aiming.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_sway">
+		<text>Bodycam camera sway</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_sway_desc">
+		<text>Scales the Bodycam Classic camera roll when turning or strafing. 0 disables this roll and 1 keeps it at full strength.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_weapon_only">
+		<text>Enable Free Aim only for weapons</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_weapon_only_desc">
+		<text>Restrict Free Aim to weapons held in hand. Camera sway remains available with binoculars, bolts, detectors and empty hands.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_aim_sensitivity">
+		<text>Bodycam weapon sensitivity</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_aim_sensitivity_desc">
+		<text>Mouse sensitivity for weapon movement inside the Bodycam dead zone, from the hip and while aiming. 1 uses the normal sensitivity.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_deadzone">
+		<text>Bodycam camera dead zone</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_deadzone_desc">
+		<text>How far the weapon can turn from the hip before the camera begins to follow, in degrees. Limited by Maximum camera lag.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_max_lag">
+		<text>Bodycam maximum camera lag</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_max_lag_desc">
+		<text>Maximum angle between the aim and the camera while turning from the hip, in degrees. At 0 the camera follows the aim immediately.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_ads_yaw">
+		<text>ADS horizontal dead zone</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_ads_yaw_desc">
+		<text>How far the weapon can turn horizontally before the camera follows while aiming, in degrees. Requires Bodycam Classic and works with PiP. Set to 0 to disable horizontal free aim.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_ads_pitch">
+		<text>ADS vertical dead zone</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_ads_pitch_desc">
+		<text>How far the weapon can turn vertically before the camera follows while aiming, in degrees. Requires Bodycam Classic and works with PiP. Set to 0 to disable vertical free aim.</text>
+	</string>
 </string_table>

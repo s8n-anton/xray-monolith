@@ -1,7 +1,11 @@
 #include "stdafx.h"
 #include "RenderDimensions.h"
 
+#if defined(USE_DX11)
+void CRenderTarget::phase_nightvision(bool match_dlss_palette)
+#else
 void CRenderTarget::phase_nightvision()
+#endif
 {
 	//Constants
 	u32 Offset = 0;
@@ -47,6 +51,9 @@ void CRenderTarget::phase_nightvision()
 
 	//Set pass
 	RCache.set_Element(s_nightvision->E[ps_r2_nightvision]);
+#if defined(USE_DX11)
+	RCache.set_c("gra_nvg_dlss_palette", match_dlss_palette ? 1.f : 0.f);
+#endif
 
 	//Set geometry
 	RCache.set_Geometry(g_combine);

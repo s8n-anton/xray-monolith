@@ -6,6 +6,7 @@
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "actor_flags.h"
 #include "actor_defs.h"
+#include "bodycam_classic/classic_follow.h"
 #include "fire_disp_controller.h"
 #include "entity_alive.h"
 #include "PHMovementControl.h"
@@ -354,6 +355,7 @@ public:
 	//Swartz: actor shadow
 	IC EActorCameras active_cam() { return cam_active; } //KD: need to know which cam active outside actor methods
 	virtual void cam_Set(EActorCameras style); //Alundaio: made public
+	bool ClassicBodycamAdsAim(Fvector& direction) const;
 	//-Swartz
 
 	// Rezy - Freelook
@@ -364,6 +366,20 @@ public:
 protected:
 	//virtual	void			cam_Set					(EActorCameras style);
 	void cam_Update(float dt, float fFOV);
+private:
+	void UpdateClassicBodycam(const CCameraBase& camera, float dt);
+	void UpdateClassicBodycamHip(float yaw, float pitch, float dt, float max_lag);
+	void ScaleClassicBodycamInput(const CCameraBase& camera, float& yaw, float& pitch) const;
+	BodycamReference::ClassicFollow m_classic_bodycam;
+	Fvector2 m_classic_bodycam_target{};
+	Fvector2 m_classic_bodycam_lag{};
+	Fvector2 m_classic_bodycam_input_center{};
+	Fvector2 m_classic_bodycam_ads_limits{};
+	Fvector m_classic_bodycam_ads_direction{};
+	bool m_classic_bodycam_ads = false;
+	u32 m_classic_bodycam_frame = u32(-2);
+
+protected:
 	void cam_Lookout(const Fmatrix& xform, float camera_height);
 	void camUpdateLadder(float dt);
 	void cam_SetLadder();
