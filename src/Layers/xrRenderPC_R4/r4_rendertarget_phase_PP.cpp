@@ -392,17 +392,6 @@ void CRenderTarget::phase_pp()
 	static shared_str s_under_fire_blur = "c_under_fire_blur";
 	const float underFireBlur = get_under_fire_edge_blur();
 	RCache.set_c(s_under_fire_blur, underFireBlur, 0, 0, 0);
-	if (underFireBlur >= 0.9999f)
-	{
-		static u32 lastUnderFireProbe = 0;
-		if (!lastUnderFireProbe || Device.dwTimeGlobal - lastUnderFireProbe >= 1000)
-		{
-			lastUnderFireProbe = Device.dwTimeGlobal;
-			Msg("[Under Fire probe] renderer=DX11 amount=%.3f constant=%s pass=%s",
-				underFireBlur, RCache.get_c(s_under_fire_blur) ? "bound" : "missing",
-				bCMap ? "color-map" : "normal");
-		}
-	}
 	RCache.set_Geometry(g_postprocess);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 }
