@@ -101,6 +101,7 @@ class CScriptSoundInfo;
 class CScriptMonsterHitInfo;
 class CScriptMonsterEnemyInfo;
 class CScriptMonsterHomeInfo;
+class CScriptMonsterMovementInfo;
 class CScriptBinderObject;
 class CCoverPoint;
 class CScriptIniFile;
@@ -573,6 +574,7 @@ public:
 	CScriptMonsterHitInfo GetMonsterHitInfo();
 	CScriptMonsterEnemyInfo GetMonsterEnemyInfo();
 	CScriptMonsterHomeInfo GetMonsterHomeInfo();
+	CScriptMonsterMovementInfo GetMonsterMovementInfo();
 	void bind_object(CScriptBinderObject* object);
 	CScriptGameObject* GetCurrentOutfit() const;
 	float GetCurrentOutfitProtection(int hit_type);
@@ -863,6 +865,8 @@ public:
 	                             float max_distance);
 	void set_bloodsucker_vis_timing(float min_delay_ms);
 	void set_monster_turn_factor(float factor);
+	void set_monster_dest(const Fvector& position);
+	void clear_monster_dest();
 	bool can_kill_enemy();
 	bool can_kill_member();
 	bool fire_make_sense();
@@ -1107,6 +1111,7 @@ public:
 	bool HasUpgrade(LPCSTR upgrade);
 	void IterateInstalledUpgrades(const ::luabind::functor<bool>& functor);
 	bool WeaponInGrenadeMode();
+	float GetLaunchSpeed();
 
 	//Car
 	CScriptGameObject* GetAttachedVehicle();
