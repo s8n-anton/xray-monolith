@@ -160,6 +160,14 @@ public:
 
 	BOOL GetHUDmode();
 	void PlayBlendAnm(LPCSTR name, float speed = 1.f, float power = 1.f, bool stop_old = true);
+	float MotionTimeLeft() const
+	{
+		if (!m_bStopAtEndAnimIsRunning)
+			return 0.f;
+		const s32 remaining_ms = static_cast<s32>(m_dwMotionEndTm - Device.dwTimeGlobal);
+		return remaining_ms > 0 ? remaining_ms * 0.001f : 0.f;
+	}
+
 	IC bool IsPending() const { return !!m_huditem_flags.test(fl_pending); }
 
 	virtual void DeleteHudItemData();

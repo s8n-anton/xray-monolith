@@ -167,7 +167,8 @@ void script_attachment::renderable_Render(IDSGraphManager* DM)
 
 void script_attachment::Render(IKinematics* model, Fmatrix* mat, IDSGraphManager* DM)
 {
-	if (!model || (m_bone_callbacks[0] && m_bone_callbacks[0]->m_bone_id != BI_NONE))
+	const auto root_callback = m_bone_callbacks.find(0);
+	if (!model || (root_callback != m_bone_callbacks.end() && root_callback->second->m_bone_id != BI_NONE))
 		renderable.xform = *mat;
 	else
 		renderable.xform.mul_43(*mat, BoneTransform(model));
@@ -222,16 +223,19 @@ void script_attachment::Update()
 
 	if (m_bone_callbacks.size())
 	{
-		for (auto& pair : m_bone_callbacks)
+		u16 callback_bone = 0;
+		for (auto it = m_bone_callbacks.begin(); it != m_bone_callbacks.end(); it = m_bone_callbacks.upper_bound(callback_bone))
 		{
-			script_attachment_bone_cb* cb = pair.second;
+			callback_bone = it->first;
+			// Lua may remove or replace this callback while it runs.
+			const auto cb = it->second;
 			if (!cb) continue;
 			
 			if (cb->m_func)
 			{
 				cb->m_mat.set((*(cb->m_func))(
 					m_kinematics->LL_GetBoneInstance(cb->m_attachment_bone_id).mTransformHidden, //Transform without bone callback modifier
-					m_kinematics->LL_BoneName_dbg(pair.first)));
+					m_kinematics->LL_BoneName_dbg(callback_bone)));
 
 				continue;
 			}
@@ -600,6 +604,18 @@ u32 script_attachment::PlayMotion(LPCSTR name, bool mixin, float speed)
 	return length;
 }
 
+LPCSTR script_attachment::CurrentMotion() const
+{
+	auto* animated = renderable.visual ? renderable.visual->dcast_PKinematicsAnimated() : nullptr;
+	if (!animated || !m_current_motion.size())
+		return nullptr;
+
+	if (animated->ID_Cycle_Safe(m_current_motion.c_str()).valid())
+		return m_current_motion.c_str();
+
+	return animated->ID_Cycle_Safe("idle").valid() ? "idle" : nullptr;
+}
+
 u32 script_attachment::motion_length(const MotionID& M, const CMotionDef*& md, float speed)
 {
 	IKinematicsAnimated* k = renderable.visual->dcast_PKinematicsAnimated();
@@ -760,7 +776,7 @@ void script_attachment::LoadModel(LPCSTR model_name, bool keep_bc)
 	{
 		for (auto& pair : m_bone_callbacks)
 		{
-			m_kinematics->LL_GetBoneInstance(pair.first).set_callback(bctCustom, ScriptAttachmentBoneCallback, pair.second, pair.second->m_overwrite);
+			m_kinematics->LL_GetBoneInstance(pair.first).set_callback(bctCustom, ScriptAttachmentBoneCallback, pair.second.get(), pair.second->m_overwrite);
 		}
 
 		PlayMotion(*m_current_motion, false);
@@ -982,14 +998,14 @@ void script_attachment::SetBoneCallback(u16 bone_id, u16 parent_bone, bool overw
 		return;
 	}
 
-	if (m_bone_callbacks[bone_id])
+	if (m_bone_callbacks.find(bone_id) != m_bone_callbacks.end())
 	{
 		m_kinematics->LL_GetBoneInstance(bone_id).reset_callback();
 		m_bone_callbacks.erase(bone_id);
 	}
 
-	m_bone_callbacks[bone_id] = xr_new<script_attachment_bone_cb>(parent_bone, this, bone_id, overwrite);
-	m_kinematics->LL_GetBoneInstance(bone_id).set_callback(bctCustom, ScriptAttachmentBoneCallback, m_bone_callbacks[bone_id], overwrite);
+	m_bone_callbacks[bone_id] = std::make_shared<script_attachment_bone_cb>(parent_bone, this, bone_id, overwrite);
+	m_kinematics->LL_GetBoneInstance(bone_id).set_callback(bctCustom, ScriptAttachmentBoneCallback, m_bone_callbacks[bone_id].get(), overwrite);
 }
 
 void script_attachment::SetBoneCallback(u16 bone_id, const ::luabind::functor<Fmatrix>& func, bool overwrite)
@@ -1000,21 +1016,21 @@ void script_attachment::SetBoneCallback(u16 bone_id, const ::luabind::functor<Fm
 		return;
 	}
 
-	if (m_bone_callbacks[bone_id])
+	if (m_bone_callbacks.find(bone_id) != m_bone_callbacks.end())
 	{
 		m_kinematics->LL_GetBoneInstance(bone_id).reset_callback();
 		m_bone_callbacks.erase(bone_id);
 	}
 
-	m_bone_callbacks[bone_id] = xr_new<script_attachment_bone_cb>(func, this, bone_id, overwrite);
+	m_bone_callbacks[bone_id] = std::make_shared<script_attachment_bone_cb>(func, this, bone_id, overwrite);
 	CBoneInstance& bInst = m_kinematics->LL_GetBoneInstance(bone_id);
-	bInst.set_callback(bctCustom, ScriptAttachmentBoneCallback, m_bone_callbacks[bone_id], overwrite);
+	bInst.set_callback(bctCustom, ScriptAttachmentBoneCallback, m_bone_callbacks[bone_id].get(), overwrite);
 	(m_bone_callbacks[bone_id]->m_mat).set(GetBoneVisible(bone_id) ? bInst.mTransformHidden : bInst.mTransform);
 }
 
 void script_attachment::RemoveBoneCallback(u16 bone_id)
 {
-	if (m_bone_callbacks[bone_id])
+	if (m_bone_callbacks.find(bone_id) != m_bone_callbacks.end())
 	{
 		m_kinematics->LL_GetBoneInstance(bone_id).reset_callback();
 		m_bone_callbacks.erase(bone_id);

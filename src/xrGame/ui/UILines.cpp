@@ -616,3 +616,32 @@ void CUILines::CutFirstColoredTextEntry(xr_string& entry, u32& color, xr_string&
 		text.replace(0, begin2, "");
 	}
 }
+
+float CUILines::GetTextWidth(bool per_line)
+{
+    const char* text = GetText();
+    if (!m_pFont || !text || !*text)
+        return 0.f;
+
+    if (per_line && uFlags.test(flComplexMode) && uFlags.test(flNeedReparse))
+        ParseText();
+
+    float width = m_pFont->SizeOf_(text);
+    UI().ClientToScreenScaledWidth(width);
+    return per_line && uFlags.test(flComplexMode) && !m_lines.empty() ? width / m_lines.size() : width;
+}
+
+float CUILines::GetTextHeight(bool per_line)
+{
+    const char* text = GetText();
+    if (!m_pFont || !text || !*text)
+        return 0.f;
+
+    const float height = GetVisibleHeight();
+    return per_line && uFlags.test(flComplexMode) && !m_lines.empty() ? height / m_lines.size() : height;
+}
+
+Fvector2 CUILines::GetTextSize(bool per_line_width, bool per_line_height)
+{
+    return Fvector2().set(GetTextWidth(per_line_width), GetTextHeight(per_line_height));
+}

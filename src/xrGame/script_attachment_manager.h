@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "script_export_space.h"
 #include "script_game_object.h"
 #include "script_light_inline.h"
@@ -42,7 +43,7 @@ struct script_attachment_bone_cb
 		m_overwrite = overwrite;
 	}
 
-	~script_attachment_bone_cb() {}
+	~script_attachment_bone_cb() { xr_delete(m_func); }
 };
 
 class script_attachment :
@@ -77,7 +78,7 @@ private:
 	CGameObject* m_parent_object;
 	bool m_parent_level;
 	xr_map<shared_str, script_attachment*> m_children;
-	xr_map<u16, script_attachment_bone_cb*> m_bone_callbacks;
+	xr_map<u16, std::shared_ptr<script_attachment_bone_cb>> m_bone_callbacks;
 
 	::luabind::object* m_userdata;
 
@@ -91,7 +92,7 @@ public:
 		::Render->model_Delete(renderable.visual);
 		renderable.visual = nullptr;
 		delete_data(m_children);
-		delete_data(m_bone_callbacks);
+		m_bone_callbacks.clear();
 		xr_delete(m_userdata);
 	}
 
@@ -127,6 +128,11 @@ public:
 	void SetScale(float x, float y, float z);
 	void SetScale(float scale) { SetScale(Fvector().set(scale, scale, scale)); }
 	Fvector GetScale() { return m_attachment_offset[2]; }
+	float GetScaleVal() const
+	{
+		const auto& scale = m_attachment_offset[2];
+		return (scale.x + scale.y + scale.z) / 3.f;
+	}
 
 	void SetOrigin(Fvector org) { SetOrigin(org.x, org.y, org.z); }
 	void SetOrigin(float x, float y, float z);
@@ -188,6 +194,7 @@ public:
 	u16 GetType() { return m_type; }
 
 	u32 PlayMotion(LPCSTR name, bool mixin = true, float speed = 1.f);
+	LPCSTR CurrentMotion() const;
 	u32 motion_length(const MotionID& M, const CMotionDef*& md, float speed);
 	
 	u16 bone_id(LPCSTR bone_name);
