@@ -2,7 +2,10 @@
 Texture2D<float4> gra_position;
 Texture2D<float4> gra_heat;
 Texture2D<float> gra_depth;
+Texture2D<float4> gra_thermal_screen;
+SamplerState smp_rtlinear;
 float4 gra_post_scale; // render/display xy, current jitter in render pixels zw
+float gra_thermal_panel_depth;
 
 struct GRA_PostInputs
 {
@@ -19,6 +22,8 @@ GRA_PostInputs main(float4 position : SV_Position, float2 uv : TEXCOORD0)
         int2(0, 0), int2(width, height) - 1);
     GRA_PostInputs result;
     result.position = gra_position.Load(int3(pixel, 0));
+    if (gra_thermal_panel_depth > 0.5f && gra_thermal_screen.SampleLevel(smp_rtlinear, uv, 0).a > 0.5f)
+        result.position.z = 0.0f; // Same empty-depth marker as the native scope pass under NVG.
     result.heat = gra_heat.Load(int3(pixel, 0));
     result.depth = gra_depth.Load(int3(pixel, 0));
     return result;

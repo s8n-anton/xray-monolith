@@ -1,4 +1,6 @@
 #include "stdafx.h"
+#include "svp_target.h"
+#include "../xrRender/svp_constants.h"
 #include "../../xrEngine/CustomHUD.h"
 #include "../../xrEngine/UnderFirePostprocess.h"
 #include "r4_rendertarget.h"
@@ -169,14 +171,30 @@ void CRenderTarget::PrepareFsrColor(ref_rt& destination)
     DrawNativeScreenQuad(s_dlss_copy->E[3], float(dlss::RenderWidth()), float(dlss::RenderHeight()));
 }
 
-// The electronic screen has its own changing image, independent of world motion.
+// Resolve scope images that move independently of the main view outside its temporal history.
 void CRenderTarget::phase_3DSSReticle_temporal()
 {
-    extern Fvector4 ps_s3ds_param_3;
-    extern int ps_markswitch_current;
     thermal_overlay_ready = false;
-    if (!dlss::Active() || ps_s3ds_param_3.x < 1.5f || ps_markswitch_current >= 2)
+    optical_overlay_ready = false;
+    const auto optic = ReadSvpOptics();
+    const bool active = dlss::Active();
+    const bool thermal = active && optic.IsThermalDisplayOn();
+    const bool optical = active && !dlss::UsesFsr() && !RImplementation.o.dx11_hdr10 &&
+        ps_r2_nightvision <= 0 && ps_r2_heatvision <= 0 && svp_has_optical_scene() &&
+        Device.m_SecondViewport.IsScopeRenderActive() && RImplementation.TargetSVP &&
+        !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty();
+    const bool legacy_optical = active && !dlss::UsesFsr() && !RImplementation.o.dx11_hdr10 &&
+        ps_r2_nightvision <= 0 && ps_r2_heatvision <= 0 && !Device.true_pip_on &&
+        !optic.HasElectronicImage() && !optic.IsScreen() &&
+        !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty();
+    if (!thermal && !optical && !legacy_optical)
     {
+        nvg_scope_mark_ready = dlss::Active() && !dlss::UsesFsr() && ps_r2_nightvision > 0 && rt_gra_nvg_scope_mark;
+        if (nvg_scope_mark_ready)
+        {
+            const float clear[4]{};
+            HW.pContext->ClearRenderTargetView(rt_gra_nvg_scope_mark->pRT, clear);
+        }
         phase_3DSSReticle();
         return;
     }
@@ -185,8 +203,9 @@ void CRenderTarget::phase_3DSSReticle_temporal()
     const float clear[4]{};
     HW.pContext->ClearRenderTargetView(rt_gra_thermal_overlay->pRT, clear);
     std::swap(rt_Generic_0, rt_gra_thermal_overlay);
-    rendering_thermal_overlay = true;
-    phase_3DSSReticle();
+    rendering_thermal_overlay = thermal;
+    optical_overlay_ready = optical || legacy_optical;
+    phase_3DSSReticle(legacy_optical ? &rt_gra_thermal_overlay : nullptr);
     // The image pass fills the aperture. Preserve opaque coverage after translucent lens layers.
     if (Device.true_pip_on && !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty())
     {
@@ -202,8 +221,44 @@ void CRenderTarget::phase_3DSSReticle_temporal()
     }
     rendering_thermal_overlay = false;
     std::swap(rt_Generic_0, rt_gra_thermal_overlay);
-    thermal_overlay_ready = true;
+    thermal_overlay_ready = thermal;
     u_setrt(rt_Generic_0, nullptr, nullptr, dlss::SceneDepth());
+    // Release the overlay RTV before the near-blur pass binds it as an SRV.
+    HW.pContext->OMSetRenderTargets(0, nullptr, nullptr);
+}
+
+void CRenderTarget::DrawNvgLightPass(ref_rt& destination, ref_selement& element, float eighth, const Fvector4* history)
+{
+    u_setrt(destination, nullptr, nullptr, nullptr);
+    HW.pContext->OMSetRenderTargets(1, &destination->pRT, nullptr);
+    set_viewport_size(HW.pContext, float(destination->dwWidth), float(destination->dwHeight));
+    RCache.set_CullMode(CULL_NONE);
+    RCache.set_Stencil(FALSE);
+    RCache.set_Element(element);
+    RCache.set_c("gra_washout_filter", 1.f / dlss::RenderWidth(), 1.f / dlss::RenderHeight(), eighth, 0.f);
+    RCache.set_c("gra_thermal_ready", thermal_overlay_ready ? 1.f : 0.f);
+    RCache.set_c("gra_nvg_sensor_color", 1.f);
+    if (history)
+        RCache.set_c("gra_history_params", *history);
+    DrawNativeScreenQuad(element, float(destination->dwWidth), float(destination->dwHeight));
+}
+
+void CRenderTarget::StabilizeNvgWashout(float jitterX, float jitterY)
+{
+    const unsigned generation = dlss::HistoryGeneration();
+    const bool reuse = nvg_history_frame + 1 == Device.dwFrame && nvg_history_generation == generation;
+    const float weight = 1.f - expf(-6.32163f * Device.fTimeDelta);
+    Fvector4 params;
+    params.set(jitterX / dlss::RenderWidth(), jitterY / dlss::RenderHeight(), weight, reuse ? 1.f : 0.f);
+    for (unsigned index = 0; index < 2; ++index)
+    {
+        DrawNvgLightPass(rt_gra_nvg_next[index], s_gra_nvg_history->E[index], 0.f, &params);
+        HW.pContext->OMSetRenderTargets(0, nullptr, nullptr);
+        HW.pContext->CopyResource(rt_gra_nvg_history[index]->pSurface, rt_gra_nvg_next[index]->pSurface);
+        DrawNvgLightPass(index == 0 ? rt_blur_4 : rt_blur_8, s_gra_nvg_history->E[index + 2]);
+    }
+    nvg_history_generation = generation;
+    nvg_history_frame = Device.dwFrame;
 }
 
 void CRenderTarget::phase_dlss_postprocess()
@@ -240,6 +295,25 @@ void CRenderTarget::phase_dlss_postprocess()
         RCache.set_Stencil(FALSE);
         RCache.set_ColorWriteEnable();
         DrawNativeScreenQuad(s_gra_motion_resolve->E[0], float(dlss::RenderWidth()), float(dlss::RenderHeight()));
+        // Main-view motion cannot reproject a different camera's image.
+        if (ps_r_upscaler_motion && !dlss::UsesFsr() &&
+            (svp_has_optical_scene() || ps_r2_nightvision > 0) && Device.true_pip_on
+            && Device.m_SecondViewport.IsScopeRenderActive() && !thermal_overlay_ready && !optical_overlay_ready
+            && !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty())
+        {
+            EnsureScopeShaders();
+            u_setrt(rt_gra_reactive, nullptr, nullptr, dlss::SceneDepth());
+            RCache.set_CullMode(CULL_CCW);
+            RCache.set_Stencil(FALSE);
+            RCache.set_ColorWriteEnable();
+            draw_scope(s_scope_color_write, []()
+            {
+                RCache.set_c("scope_phase", SCOPE_PHASE_JITTERFIX);
+                RCache.set_c("gra_scope_reactive", 1.f);
+            });
+            HW.pContext->OMSetRenderTargets(0, nullptr, nullptr);
+        }
+
         // r_upscaler_motion 0 is a diagnostic: reconstruct with zero motion vectors and no reactive mask.
         if (!ps_r_upscaler_motion)
         {
@@ -248,10 +322,27 @@ void CRenderTarget::phase_dlss_postprocess()
             HW.pContext->ClearRenderTargetView(rt_gra_reactive->pRT, zero);
         }
     }
+    const bool washoutAfterDlss = dlss::Active() && ps_r2_nightvision > 0 && rt_gra_nvg_packed;
+    if (washoutAfterDlss)
+    {
+        gra_temporal::Restore(RCache);
+        DrawNvgLightPass(rt_gra_nvg_packed, s_gra_nvg_washout->E[0]);
+        color = rt_gra_nvg_packed->pSurface;
+        HW.pContext->OMSetRenderTargets(0, nullptr, nullptr);
+    }
 	const bool nativeReflex = dlss::Active();
 	const bool dlssOutput = dlss::Evaluate(color, rt_gra_motion_resolved->pSurface, rt_gra_reactive->pSurface);
 	dlss::EndScene();
 	if (!dlss::Configured()) return;
+
+    if (dlssOutput && washoutAfterDlss)
+    {
+        DrawNvgLightPass(rt_blur_h_4, s_gra_nvg_washout->E[1]);
+        DrawNvgLightPass(rt_blur_4, s_gra_nvg_washout->E[2]);
+        DrawNvgLightPass(rt_blur_h_8, s_gra_nvg_washout->E[1], 1.f);
+        DrawNvgLightPass(rt_blur_8, s_gra_nvg_washout->E[3]);
+        StabilizeNvgWashout(sceneJitter.x, sceneJitter.y);
+    }
 
 	// Separate display-resolution overlay buffers. Never feed screen-locked
 	// distortion, NV noise or fake scopes back into the scene's DLSS history.
@@ -280,6 +371,8 @@ void CRenderTarget::phase_dlss_postprocess()
     // that use integer depth loads rather than normalized texture coordinates.
     u_setrt(rt_gra_post_position, rt_gra_post_heat, nullptr, HW.pBaseZB);
     RCache.set_Element(s_gra_post_inputs->E[1]);
+    const bool flat_panel_nvg = thermal_overlay_ready && ps_r2_nightvision > 0 && ReadSvpOptics().IsFlatScreen();
+    RCache.set_c("gra_thermal_panel_depth", flat_panel_nvg ? 1.f : 0.f);
     RCache.set_c("gra_post_scale", float(dlss::RenderWidth()) / w, float(dlss::RenderHeight()) / h,
         sceneJitter.x, sceneJitter.y);
     RCache.set_ZFunc(D3DCMP_ALWAYS);
@@ -290,13 +383,72 @@ void CRenderTarget::phase_dlss_postprocess()
     RCache.InvalidateAfterCommandList();
     u_setrt(rt_dlss_post_source, nullptr, nullptr, HW.pBaseZB);
 
+    const auto composite_scope_overlay = [&]()
+    {
+        u_setrt(rt_dlss_post_source, nullptr, nullptr, nullptr);
+        RCache.set_Element(s_dlss_copy->E[4]);
+        RCache.set_CullMode(CULL_NONE);
+        RCache.set_Stencil(FALSE);
+        RCache.set_ColorWriteEnable();
+        RCache.set_c("gra_encode", 1.f, 0, 0, 0);
+        DrawNativeScreenQuad(s_dlss_copy->E[4], w, h);
+    };
+    if (optical_overlay_ready)
+    {
+        composite_scope_overlay();
+        u_setrt(rt_dlss_post_source, nullptr, nullptr, HW.pBaseZB);
+    }
+
+    const bool capture_nvg_laser = ps_r2_nightvision > 0 && rt_gra_nvg_laser;
+    if (capture_nvg_laser)
+    {
+        const float clear[4] = {};
+        HW.pContext->ClearRenderTargetView(rt_gra_nvg_laser->pRT, clear);
+    }
+
     const auto& graph = RImplementation.GMBase.RGraph;
+    extern Fvector4 ps_ssfx_wpn_dof_1;
+    extern int ps_r__svp_wpn_dof;
+    const bool world_laser_dof = !graph.mapGraWorldLasers.empty() && s_dof && s_dof->E[2] &&
+        RImplementation.o.ssfx_core && ps_r2_ls_flags.test(R2FLAG_DOF) &&
+        (ps_ssfx_wpn_dof_1.w > 0.f || ps_ssfx_wpn_dof_1.z > 0.f) &&
+        (ps_r__svp_wpn_dof || !Device.true_pip_on || !Device.m_SecondViewport.IsScopeRenderActive());
+    if (world_laser_dof)
+    {
+        PROF_EVENT("Render.Upscaler.WorldLaserDof");
+        const float clear[4] = {};
+        HW.pContext->ClearRenderTargetView(rt_dlss_post_color->pRT, clear);
+        u_setrt(rt_dlss_post_color, nullptr, nullptr, HW.pBaseZB);
+        RCache.set_CullMode(CULL_CCW);
+        RCache.set_Stencil(FALSE);
+        RCache.set_ColorWriteEnable();
+        RImplementation.GMBase.r_dsgraph_render_native_lasers(true, false);
+
+        u_setrt(rt_dlss_post_source, nullptr, nullptr, HW.pBaseZB);
+        if (capture_nvg_laser)
+            RCache.set_RT(rt_gra_nvg_laser->pRT, 3);
+        // Unbind the laser capture before applying it as a shader input.
+        HW.pContext->OMSetRenderTargets(1, &rt_dlss_post_source->pRT, HW.pBaseZB);
+        RCache.set_CullMode(CULL_NONE);
+        RCache.set_Stencil(FALSE);
+        RCache.set_ColorWriteEnable();
+        DrawNativeScreenQuad(s_dof->E[2], w, h);
+    }
+    if (nativeReflex && (!graph.mapGraHudLasers.empty() || !graph.mapReflexHUDSorted.empty()))
+    {
+        u_setrt(rt_dlss_post_source, nullptr, nullptr, HW.pBaseZB);
+        RCache.set_CullMode(CULL_CCW);
+        RCache.set_Stencil(FALSE);
+        draw_eyepiece_depth();
+    }
+    if (capture_nvg_laser)
+        RCache.set_RT(rt_gra_nvg_laser->pRT, 3);
     if (!graph.mapGraWorldLasers.empty() || !graph.mapGraHudLasers.empty())
     {
         RCache.set_CullMode(CULL_CCW);
         RCache.set_Stencil(FALSE);
         RCache.set_ColorWriteEnable();
-        RImplementation.GMBase.r_dsgraph_render_native_lasers();
+        RImplementation.GMBase.r_dsgraph_render_native_lasers(true, true);
     }
 
     if (!graph.mapReflexHUDSorted.empty())
@@ -309,6 +461,13 @@ void CRenderTarget::phase_dlss_postprocess()
             draw_reflex();
         }
         RImplementation.GMBase.RGraph.mapReflexHUDSorted.clear();
+    }
+
+    if (capture_nvg_laser)
+    {
+        RCache.set_RT(nullptr, 3);
+        // The backend binds shader resources before applying queued render targets.
+        HW.pContext->OMSetRenderTargets(1, &rt_dlss_post_source->pRT, HW.pBaseZB);
     }
 
 	// Only defer direct UI draws when wearable surfaces were found in this view.
@@ -331,16 +490,7 @@ void CRenderTarget::phase_dlss_postprocess()
 	}
 
     if (thermal_overlay_ready)
-    {
-        u_setrt(rt_dlss_post_source, nullptr, nullptr, nullptr);
-        RCache.set_CullMode(CULL_NONE);
-        RCache.set_Stencil(FALSE);
-        RCache.set_ColorWriteEnable();
-        RCache.set_Element(s_dlss_copy->E[4]);
-        RCache.set_c("gra_encode", 1.f, 0, 0, 0);
-        DrawNativeScreenQuad(s_dlss_copy->E[4], w, h);
-        thermal_overlay_ready = false;
-    }
+        composite_scope_overlay();
 
 	if (ps_r2_mask_control.x > 0)
 	{
@@ -348,29 +498,36 @@ void CRenderTarget::phase_dlss_postprocess()
 		if (ps_r2_drops_control.x > 0) phase_gasmask_drops();
 	}
 	if (ps_r2_nightvision > 0)
-	{
-		if (graph.hasNativeLaser)
-		{
-			// Late NVG blur includes overlays drawn onto the reconstructed frame.
-			// Keep the scene-sized viewport so the existing smaller blur targets are filled.
-			gra_temporal::DisplayColor(rt_Generic_0->pTexture._get(), rt_dlss_post_source->pTexture->get_SRView());
-			RCache.InvalidateAfterCommandList();
-			set_viewport_size(HW.pContext, float(rt_Generic_0->dwWidth), float(rt_Generic_0->dwHeight));
-			phase_blur();
-			gra_temporal::DisplayColor(nullptr, nullptr);
-			RCache.InvalidateAfterCommandList();
-			// The active target is still the 1/8-size blur buffer.
-			set_viewport_size(HW.pContext, w, h);
-		}
 		phase_nightvision(dlssOutput && !dlss::UsesFsr() && !RImplementation.o.dx11_hdr10);
-	}
-	if (ps_r2_heatvision > 0) phase_heatvision();
-	if (scope_fake_enabled) phase_fakescope();
+    thermal_overlay_ready = false;
+    optical_overlay_ready = false;
+	nvg_scope_mark_ready = false;
+    if (ps_r2_heatvision > 0)
+    {
+        phase_heatvision();
+        if (s_heatvision->E[4])
+        {
+            // Native HeatVision passes through combine_2 grading. The
+            // display-resolution heat pass needs that grading here instead.
+            u_setrt(rt_dlss_post_color, nullptr, nullptr, nullptr);
+            HW.pContext->OMSetRenderTargets(1, &rt_dlss_post_color->pRT, nullptr);
+            RCache.set_CullMode(CULL_NONE);
+            RCache.set_Stencil(FALSE);
+            RCache.set_ColorWriteEnable();
+            DrawNativeScreenQuad(s_heatvision->E[4], w, h);
+            HW.pContext->CopyResource(rt_dlss_post_source->pSurface, rt_dlss_post_color->pSurface);
+        }
+    }
+	if (ps_r2_heatvision == 0 && scope_fake_enabled
+		&& !(Device.true_pip_on && Device.m_SecondViewport.IsScopeRenderActive()))
+		phase_fakescope();
 }
 
 void CRenderTarget::phase_pp()
 {
 	phase_dlss_postprocess();
+	if (this == RImplementation.TargetMain)
+		RImplementation.GMBase.RGraph.mapScopeHUDSorted.clear();
 	// combination/postprocess
 	u_setrt(Device.dwWidth, Device.dwHeight, HW.pBaseRT,NULL,NULL, HW.pBaseZB);
 	RImplementation.rmNormal();

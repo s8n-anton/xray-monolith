@@ -1,0 +1,65 @@
+Texture2D<float4> gra_laser;
+Texture2D<float4> gra_position;
+SamplerState gra_sampler;
+
+float4 ssfx_wpn_dof_1;
+float ssfx_wpn_dof_2;
+float4 pos_decompression_params;
+float4 screen_res;
+
+static const float2 offsets[8] = {
+    float2(-1, -1), float2(1, 1), float2(1, -1), float2(-1, 1),
+    float2(0, -1), float2(1, 0), float2(-1, 0), float2(0, 1)
+};
+
+struct LaserDofOutput
+{
+    float4 color : SV_Target0;
+    float4 nvg_laser : SV_Target3;
+};
+
+LaserDofOutput main(float4 position : SV_Position, float2 uv : TEXCOORD0)
+{
+    float depth = gra_position.Load(int3(int2(position.xy), 0)).z;
+    bool sky = depth <= 0.001f;
+    float3 view = float3(depth * (position.xy * pos_decompression_params.zw - pos_decompression_params.xy), depth);
+    float width = max(ssfx_wpn_dof_1.y - ssfx_wpn_dof_1.x, 0.0001f);
+    float closeBlur = sky ? 0.0f : ssfx_wpn_dof_1.w *
+        (1.0f - smoothstep(0.0f, width, depth - ssfx_wpn_dof_1.x));
+    if (ssfx_wpn_dof_2 > 0.0f)
+    {
+        float edge = pow(smoothstep(0.0f, max(0.0001f, saturate(1.0f - ssfx_wpn_dof_2)),
+            length(uv - 0.5f)), 1.5f) * 1.33f;
+        closeBlur = saturate(closeBlur + edge) * ssfx_wpn_dof_1.w;
+    }
+    float farBlur = (sky ? 1.0f : smoothstep(1.0f, 2.4f, length(view))) * saturate(ssfx_wpn_dof_1.z);
+    float3 color = gra_laser.Load(int3(int2(position.xy), 0)).rgb;
+
+    [branch] if (closeBlur > 0.0f)
+    {
+        float2 radius = float2(screen_res.y / screen_res.x, 1.0f) * (0.001f * closeBlur);
+        float3 blurred = 0.0f;
+        [unroll] for (int i = 0; i < 8; ++i)
+        {
+            float2 offset = radius * offsets[i];
+            blurred += gra_laser.SampleLevel(gra_sampler, uv + offset, 0).rgb;
+            blurred += gra_laser.SampleLevel(gra_sampler, uv + offset * 2.0f, 0).rgb;
+        }
+        color = blurred / 16.0f;
+    }
+
+    // Approximate the scene's downsampled far blur on the laser layer alone.
+    [branch] if (farBlur > 0.0f)
+    {
+        float3 blurred = 0.0f;
+        float2 radius = 4.0f / screen_res.xy;
+        [unroll] for (int i = 0; i < 8; ++i)
+            blurred += gra_laser.SampleLevel(gra_sampler, uv + radius * offsets[i], 0).rgb;
+        color = lerp(color, blurred / 8.0f, farBlur);
+    }
+
+    LaserDofOutput output;
+    output.color = float4(color, 0.0f);
+    output.nvg_laser = output.color;
+    return output;
+}

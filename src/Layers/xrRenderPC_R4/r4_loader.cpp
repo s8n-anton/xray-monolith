@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "r4_shader_warmup.h"
 #include "r4.h"
 #include "../xrRender/ResourceManager.h"
 #include "../xrRender/fbasicvisual.h"
@@ -30,6 +31,7 @@ void CRender::level_Load(IReader* fs)
 	// Begin
 	pApp->LoadBegin();
 	dxRenderDeviceRender::Instance().Resources->DeferredLoad(TRUE);
+	shader_warmup_start();
 	IReader* chunk;
 
 	// Shaders
@@ -117,6 +119,7 @@ void CRender::level_Load(IReader* fs)
 
 void CRender::level_Unload()
 {
+	shader_warmup_stop();
     for (auto& results : sun_query_results) results.clear_and_free();
     gra_temporal::ResetHistory();
 	if (0 == g_pGameLevel) return;

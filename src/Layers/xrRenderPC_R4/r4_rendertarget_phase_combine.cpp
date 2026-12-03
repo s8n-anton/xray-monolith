@@ -660,6 +660,9 @@ void CRenderTarget::phase_combine()
 			const float nv_h = float(Device.dwHeight);
 
 			// the stock dest plus the base depth-stencil, one surface carries the stamp and both passes
+			// Release the scene target before the first NVG draw binds it as an SRV.
+			RCache.Invalidate();
+			HW.pContext->OMSetRenderTargets(1, &rt_Color->pRT, HW.pBaseZB);
 			u_setrt(rt_Color, 0, 0, HW.pBaseZB);
 			RCache.set_CullMode(CULL_NONE);
 
@@ -720,7 +723,7 @@ void CRenderTarget::phase_combine()
 
 	// pip the physical scope renders the sight when the true-PiP SVP is live, the 2D shader-scope
 	// overlay (crookr fakescope) would paint its own floating reticle over the rigid image
-	if (scope_fake_enabled && !(Device.true_pip_on && Device.m_SecondViewport.IsScopeRenderActive()) && !dlss::Configured())
+	if (ps_r2_heatvision == 0 && scope_fake_enabled && !(Device.true_pip_on && Device.m_SecondViewport.IsScopeRenderActive()) && !dlss::Configured())
 	{
 		phase_fakescope(); //crookr
 	}
@@ -740,12 +743,15 @@ void CRenderTarget::phase_combine()
 		phase_ssfx_taa();
 	}
 
-	// The upscaler's native pass still needs the reflex capture after this combine.
+	// The upscaler still needs the lens and reflex meshes after combine.
 	if (this == RImplementation.TargetMain)
 	{
-		RImplementation.GMBase.RGraph.mapScopeHUDSorted.clear();
+		if (!dlss::Configured())
+		{
+			RImplementation.GMBase.RGraph.mapScopeHUDSorted.clear();
+			RImplementation.GMBase.RGraph.mapReflexHUDSorted.clear();
+		}
 		RImplementation.GMBase.RGraph.mapScopeHUDObjective.clear();
-		if (!dlss::Configured()) RImplementation.GMBase.RGraph.mapReflexHUDSorted.clear();
 	}
 
 	if (ssfx_PrevPos_Requiered)

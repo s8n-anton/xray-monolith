@@ -7,6 +7,7 @@
 #pragma once
 
 #include "../../xrCore/xrpool.h"
+#include "../../xrCDB/Frustum.h"
 #include "detailformat.h"
 #include "detailmodel.h"
 #include "light.h"
@@ -92,22 +93,16 @@ public:
 
 	DEFINE_VECTOR(SlotItem*, SlotItemVec, SlotItemVecIt);
 
-#if RENDER == R_R4
-    struct SlotRenderItems : SlotItemVec
-    {
-        enum CacheState { Invalid, Settled, Ready } cache_state = Invalid;
-        xr_vector<Fvector4> cached_constants;
-        float cached_max_distance = 0.f;
-    };
-#else
-    using SlotRenderItems = SlotItemVec;
-#endif
 	struct SlotPart
 	{
 		// 
 		u32 id; // ID модельки
 		SlotItemVec items; // список кустиков
-		SlotRenderItems r_items[3]; // список кустиков for render
+		SlotItemVec r_items[3]; // список кустиков for render
+
+		// Item box union, item origin box, largest item height off its origin
+		Fbox occ_B, occ_O;
+		float occ_H;
 	};
 
 	enum SlotType
@@ -134,14 +129,16 @@ public:
 		vis_data vis; // 
 		SlotPart G[dm_obj_in_slot]; // 
 		bool hidden;
+		float cull_R;
 
 		Slot()
 		{
 			frame = 0;
-            hidden = false;
 			empty = 1;
 			type = stReady;
 			sx = sz = 0;
+			hidden = false;
+			cull_R = 0;
 			vis.clear();
 		}
 	};
@@ -191,13 +188,161 @@ public:
 
 public:
 	DetailVec objects;
-	#if RENDER == R_R4
-    u32 m_render_cache_bytes = 0;
-    bool BuildRenderCache(SlotRenderItems& items);
-    void RenderScopeGrass(const CFrustum& scope, float ssa_scale);
-    void ReleaseRenderCache(Slot& slot);
+	vis_list m_visibles [3]; // 0=still, 1=Wave1, 2=Wave2
+
+	xr_vector<xr_vector<Fsphere>> m_vis_bounds [3];
+	u32 m_vis_bounds_frame = u32(-1);
+
+	// pip the scope gbuffer pass between svp_Begin and svp_End, it reuses the main pass spans, culls
+	// them against the scope view and skips the main camera's occlusion, thinning and alpha step
+	bool m_svp_pass = false;
+	CFrustum m_svp_cull_frustum;
+	CFrustum* m_svp_cull = nullptr;
+	void svp_Begin(Fmatrix& full_xform);
+	void svp_End();
+
+	// slot spheres tested against the sun cascade or scope frustum, read by the pip stats overlay
+	struct CullStats { u32 tested, kept, dropped, runs, run_max, draws; };
+	CullStats m_cull_stats = {};
+	bool cull_Span(Fsphere b, light* L, float grow, bool frustum, u32 count);
+
+	bool m_occ_first_group = false;
+
+	bool m_occ_first = false;
+
+	// List j of a slot is part * 3 + vis id
+	struct SlotRows
+	{
+		xr_vector<Fvector4> rows;
+		xr_vector<Fvector4> ex;
+		u32 first[dm_obj_in_slot * 3 + 1];
+		Fvector P;
+		float distance;
+		u32 epoch = 0;
+		u32 pack = 0;
+		u16 ready = 0;
+	};
+	xr_vector<SlotRows> m_rows;
+	xr_vector<xr_vector<u32>> m_vis_rows [3];
+	u32 m_vis_rows_frame = u32(-1);
+	u32 m_rows_epoch = 0;
+	u32 m_rows_stamp = 0;
+	u32 m_rows_mode = 0;
+	bool m_rows_ex = false;
+
+#ifdef USE_DX11
+
+	struct InstTwin { ref_selement E; u8 rows = 0xff, ex = 0xff; };
+	xr_vector<InstTwin> m_inst_twins;
+	bool m_inst_ex = false;
+
+	struct MergeTwin { ref_selement E, thin; u8 verts = 0xff; ref_selement occ, occ_thin; u8 idx = 0xff; };
+	xr_map<ShaderElement*, MergeTwin> m_merge;
+
+	bool m_thin_on = false;
+	Fvector4 m_thin_c[2] = {};
+	xr_vector<u32> m_merge_first;
+	xr_vector<u32> m_merge_base;
+	ID3D11Buffer* m_merge_vb = nullptr;
+	ID3D11ShaderResourceView* m_merge_srv = nullptr;
+	ID3D11Buffer* m_merge_ib = nullptr;
+	void merge_Load();
+
+	xr_vector<float> m_occ_frac;
+
+	// List j of var v starts at m_inst_first[v][j]
+	struct InstSpan { SlotItemVec* items; u32 first, count, rows_id; Fvector P; float distance; };
+	xr_vector<InstSpan> m_inst_spans;
+	xr_vector<u32> m_inst_first[3];
+	u32 m_inst_frame = u32(-1);
+	bool m_inst_logged[2] = {};
+	u32 m_inst_total = 0;
+
+	ID3D11Buffer* m_inst_buf = nullptr;
+	ID3D11ShaderResourceView* m_inst_srv = nullptr;
+	ID3D11Buffer* m_inst_ex_buf = nullptr;
+	ID3D11ShaderResourceView* m_inst_ex_srv = nullptr;
+	u32 m_inst_cap = 0;
+	u32 m_inst_fail = 0;
+	s8 m_inst_bound[4] = { -1, -1, -1, -1 };
+
+	struct ResList { u32 first, pack, build; };
+	struct ResSpan { u32 src, kind; };
+	ID3D11Buffer* m_res_buf[2] = {};
+	ID3D11ShaderResourceView* m_res_srv[2] = {};
+	ID3D11UnorderedAccessView* m_res_uav[2] = {};
+	ID3D11Buffer* m_res_ex_buf[2] = {};
+	ID3D11ShaderResourceView* m_res_ex_srv[2] = {};
+	ID3D11UnorderedAccessView* m_res_ex_uav[2] = {};
+	ref_cs m_res_cs;
+	xr_vector<ResList> m_res_list;
+	xr_vector<ResSpan> m_res_span;
+	u32 m_res_cap = 0;
+	u32 m_res_cur = 0;
+	u32 m_res_build = 1;
+	u32 m_res_frame = u32(-1);
+	bool m_res_off = false;
+	bool res_On() const;
+	bool res_Create(u32 need);
+	void res_Release();
+
+	ID3D11Buffer* m_res_up = nullptr;
+	ID3D11ShaderResourceView* m_res_up_srv = nullptr;
+	u32 m_res_up_cap = 0;
+	u32 m_res_need[256] = {};
+	u32 m_res_need_at = 0;
+	bool res_Upload(u32 need);
+
+	ID3D11Buffer* m_occ_span_buf = nullptr;
+	ID3D11ShaderResourceView* m_occ_span_srv = nullptr;
+	ID3D11Buffer* m_occ_obj_buf = nullptr;
+	ID3D11ShaderResourceView* m_occ_obj_srv = nullptr;
+	ID3D11Buffer* m_occ_vis_buf = nullptr;
+	ID3D11UnorderedAccessView* m_occ_vis_uav = nullptr;
+	ID3D11Buffer* m_occ_args_buf = nullptr;
+	ID3D11UnorderedAccessView* m_occ_args_uav = nullptr;
+	ID3D11Buffer* m_occ_idx_buf = nullptr;
+	ID3D11ShaderResourceView* m_occ_idx_srv = nullptr;
+	ID3D11UnorderedAccessView* m_occ_idx_uav = nullptr;
+	ID3D11Buffer* m_occ_head_buf = nullptr;
+	ID3D11ShaderResourceView* m_occ_head_srv = nullptr;
+	u32 m_occ_cap = 0;
+	u32 m_occ_span_cap = 0;
+	bool m_occ_off = false;
+	bool m_occ_logged = false;
+	bool m_occ_fail_logged = false;
+	bool occ_On(LPCSTR& reason) const;
+	bool occ_Create(u32 need, u32 spans);
+	void occ_Release();
+
+	struct OccRec { u32 out, inst, forced; bool on; };
+	ref_cs m_occ_pack;
+	ref_cs m_occ_expand;
+	xr_vector<OccRec> m_occ_rec;
+	u32 m_occ_var[3][2] = {};
+	u32 m_occ_frame = u32(-1);
+	bool occ_Load();
+	void occ_Build();
+	void occ_Dispatch(u32 first, u32 end, u32 mode, u32 stamp);
+
+	ref_shader m_occ_box_sh;
+	ref_selement m_occ_box;
+	ID3D11DepthStencilState* m_occ_box_ds = nullptr;
+	ID3D11BlendState* m_occ_box_bs = nullptr;
+	ID3D11Buffer* m_occ_box_ib = nullptr;
+	u32 m_occ_test[3][2] = {};
+	u32 m_occ_stamp = 0;
+	bool occ_LoadBox();
+
+	bool m_occ_first_on = false;
+	void occ_Test(u32 var_id);
+
+	void inst_Load();
+	void inst_Unload();
+	bool inst_Grow(u32 need);
+	void inst_Build();
+	void inst_Draw(CDetail& Object, u32 O, u32 var_id, const InstTwin& twin, const MergeTwin* merge, const OccRec* occ, light* L, bool cull, float cull_grow, bool cull_frustum, u32 vOffset, u32 iOffset);
 #endif
-    vis_list m_visibles [3]; // 0=still, 1=Wave1, 2=Wave2
 
 #ifndef _EDITOR
 	xrXRC xrc;
@@ -225,8 +370,6 @@ public:
 
 	PSS poolSI; // pool из которого выделяются SlotItem
 
-    Fbox m_visible_bounds;
-    bool GetVisibleBounds(Fbox& bounds);
 	void UpdateVisibleM();
 	void UpdateVisibleS();
 public:
@@ -240,6 +383,10 @@ public:
 	ref_geom soft_Geom;
 	void soft_Load();
 	void soft_Unload();
+    Fbox m_visible_bounds;
+#if RENDER == R_R4
+    void RenderScopeGrass(const CFrustum& scope, float ssa_scale);
+#endif
 	void soft_Render();
 
 	// Hardware processor
@@ -285,6 +432,7 @@ public:
 	void Load();
 	void Unload();
 	void Render(const CFrustum* scope = nullptr, float scope_ssa_scale = 1.f);
+	bool GetVisibleBounds(Fbox& bounds);
 
 	/// MT stuff
 	u32 m_frame_calc;

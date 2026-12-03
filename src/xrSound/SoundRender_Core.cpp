@@ -11,6 +11,9 @@
 
 #include <AL/efx.h>
 
+std::atomic<int> g_sound_occlusion_cache_enabled{1};
+std::atomic<unsigned> g_sound_occlusion_cache_generation{0};
+
 float psSpeedOfSound = 1.f;
 int psSoundTargets = 1024;
 Flags32 psSoundFlags = {ss_Hardware | ss_EFX};

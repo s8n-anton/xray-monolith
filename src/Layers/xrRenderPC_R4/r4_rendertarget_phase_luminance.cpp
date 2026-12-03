@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "../xrRender/svp_constants.h"
 
 #pragma pack(push,4)
 struct v_build
@@ -151,8 +152,9 @@ void CRenderTarget::phase_luminance()
 		// per-scope SVP tonemapper override: authored middle-grey / adaption slow the scope's own
 		// adaptation so a bright sky or NVG source does not blow the disc, main view is untouched
 		const bool svp_tm = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
-		const float tm_adapt = (svp_tm && ps_s3ds_adapt_speed > 0.f) ? ps_s3ds_adapt_speed : ps_r2_tonemap_adaptation;
-		const float tm_mgrey = (svp_tm && ps_s3ds_middle_grey > 0.f) ? ps_s3ds_middle_grey : ps_r2_tonemap_middlegray;
+		const auto profile = ReadSvpOptics().profile;
+		const float tm_adapt = (svp_tm && profile.adapt_speed > 0.f) ? profile.adapt_speed : ps_r2_tonemap_adaptation;
+		const float tm_mgrey = (svp_tm && profile.middle_grey > 0.f) ? profile.middle_grey : ps_r2_tonemap_middlegray;
 		f_luminance_adapt = .9f * f_luminance_adapt + .1f * Device.fTimeDelta * tm_adapt;
 		float amount = ps_r2_ls_flags.test(R2FLAG_TONEMAP) ? ps_r2_tonemap_amount : 0;
 		Fvector3 _none, _full, _result;

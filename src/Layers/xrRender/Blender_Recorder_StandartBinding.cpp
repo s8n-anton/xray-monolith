@@ -407,15 +407,12 @@ class cl_fakescope_params3 : public R_constant_setup
 static cl_fakescope_params3 binder_fakescope_params3;
 
 // Mark Switch
-extern int ps_markswitch_current;
-extern int ps_markswitch_count;
-extern Fvector4 ps_markswitch_color;
 
 static class markswitch_current : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
-		RCache.set_c(C, ps_markswitch_current, 0, 0, 0);
+		RCache.set_c(C, ReadSvpOptics().mark, 0, 0, 0);
 	}
 }    markswitch_current;
 
@@ -423,7 +420,7 @@ static class markswitch_count : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
-		RCache.set_c(C, ps_markswitch_count, 0, 0, 0);
+		RCache.set_c(C, ReadSvpOptics().mark_count, 0, 0, 0);
 	}
 }    markswitch_count;
 
@@ -431,15 +428,11 @@ static class markswitch_color : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
-		RCache.set_c(C, ps_markswitch_color.x, ps_markswitch_color.y, ps_markswitch_color.z, ps_markswitch_color.w);
+		RCache.set_c(C, ReadSvpOptics().mark_color);
 	}
 }    markswitch_color;
 
 // Shader 3D Scopes
-extern Fvector4 ps_s3ds_param_1;
-extern Fvector4 ps_s3ds_param_2;
-extern Fvector4 ps_s3ds_param_3;
-extern Fvector4 ps_s3ds_param_4;
 extern float g_pip_scope_magnification;
 extern float g_pip_scope_min_mag;
 extern float g_pip_scope_max_mag;
@@ -449,9 +442,10 @@ static class s3ds_param_1 : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
+		const auto optic = ReadSvpOptics();
 		// the crescent swing envelope runs only when g_svp_crescent is on, off (default) the 3DSS
 		// exit-pupil value passes through raw so a non-crescent pip scope stays stock 3DSS faithful
-		float z = ps_s3ds_param_1.z;
+		float z = optic.param1.z;
 		const bool scoped = Device.true_pip_on && Device.m_SecondViewport.IsScopeRenderActive();
 		if (g_svp_crescent && scoped && z > 0.001f)
 		{
@@ -474,10 +468,10 @@ static class s3ds_param_1 : public R_constant_setup
 			{
 				s_pupil_ms = Device.dwTimeGlobal;
 				PipMsg("[SVP-PUPIL] crescent=%d raw=%.3f final=%.3f gain=%.2f",
-					g_svp_crescent, ps_s3ds_param_1.z, z, Device.m_SecondViewport.svp_shadow_gain);
+					g_svp_crescent, optic.param1.z, z, Device.m_SecondViewport.svp_shadow_gain);
 			}
 		}
-		RCache.set_c(C, ps_s3ds_param_1.x, ps_s3ds_param_1.y, z, ps_s3ds_param_1.w);
+		RCache.set_c(C, optic.param1.x, optic.param1.y, z, optic.param1.w);
 	}
 }    s3ds_param_1;
 
@@ -485,12 +479,13 @@ static class s3ds_param_2 : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
+		const auto optic = ReadSvpOptics();
 		// r__svp_clean_optics normalizes the mas_scale fractional to neutral 1.0 while the svp renders,
 		// hip fire keeps the authored payload, zoom_factor + see-through scopes stay bit-exact
-		float w = ps_s3ds_param_2.w;
-		const bool see_through = (int(ps_s3ds_param_4.w) & (1 << 2)) != 0;
+		float w = optic.param2.w;
+		const bool see_through = (int(optic.param4.w) & (1 << 2)) != 0;
 		if (ps_r__svp_clean_optics && Device.true_pip_on && Device.m_SecondViewport.IsScopeRenderActive()
-			&& ps_s3ds_param_3.x <= 1.5f && !see_through)
+			&& optic.param3.x <= 1.5f && !see_through)
 		{
 			// only a genuine mas payload renormalizes, a clean zoom factor stays bit-exact for
 			// third-party shaders that threshold or cast this value
@@ -498,7 +493,7 @@ static class s3ds_param_2 : public R_constant_setup
 			if (frac > 0.0005f && frac < 0.0095f)
 				w = w - frac + 0.001f;
 		}
-		RCache.set_c(C, ps_s3ds_param_2.x, ps_s3ds_param_2.y, ps_s3ds_param_2.z, w);
+		RCache.set_c(C, optic.param2.x, optic.param2.y, optic.param2.z, w);
 	}
 }    s3ds_param_2;
 
@@ -506,7 +501,8 @@ static class s3ds_param_3 : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
-		RCache.set_c(C, ps_s3ds_param_3.x, ps_s3ds_param_3.y, ps_s3ds_param_3.z, ps_s3ds_param_3.w);
+		const auto optic = ReadSvpOptics();
+		RCache.set_c(C, optic.param3.x, optic.param3.y, optic.param3.z, optic.param3.w);
 	}
 }    s3ds_param_3;
 
@@ -514,7 +510,8 @@ static class s3ds_param_4 : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
-		RCache.set_c(C, ps_s3ds_param_4.x, ps_s3ds_param_4.y, ps_s3ds_param_4.z, ps_s3ds_param_4.w);
+		const auto optic = ReadSvpOptics();
+		RCache.set_c(C, optic.param4.x, optic.param4.y, optic.param4.z, optic.param4.w);
 	}
 }    s3ds_param_4;
 
@@ -1304,6 +1301,14 @@ static class dlss_params : public R_constant_setup
         RCache.set_c(C, 0.0f, float(dlss::RenderWidth()), float(dlss::RenderHeight()), 0.0f);
     }
 } binder_dlss_params;
+
+static class cl_gra_dlss_magnifier : public R_constant_setup
+{
+    void setup(R_constant* C) override
+    {
+        RCache.set_c(C, dlss::Active() && !dlss::UsesFsr() ? 1.f : 0.f);
+    }
+} binder_gra_dlss_magnifier;
 static class dlss_temporal_jitter : public R_constant_setup
 {
     void setup(R_constant* C) override
@@ -1685,6 +1690,7 @@ void CBlender_Compile::SetMapping()
 	r_Constant("ssfx_jitter", &ssfx_jitter);
 #if defined(USE_DX11)
 	r_Constant("dlss_params", &binder_dlss_params);
+	r_Constant("gra_dlss_magnifier", &binder_gra_dlss_magnifier);
 	r_Constant("dlss_temporal_jitter", &binder_dlss_temporal_jitter);
 #endif
 	r_Constant("ssfx_pom", &ssfx_pom);

@@ -33,8 +33,8 @@ v_out     main (v_in v)
     o.tc0 = v.tc.xy;
 
 	o.w_P = mul(m_W, v.P).xyz;
-	o.w_T = mul(m_W, v.T).xyz;
-	o.w_B = mul(m_W, v.B).xyz;
+	o.w_T = mul((float3x3)m_W, unpack_bx2(unpack_D3DCOLOR(v.T)));
+	o.w_B = mul((float3x3)m_W, unpack_bx2(unpack_D3DCOLOR(v.B)));
 	o.w_N = mul((float3x3)m_W, unpack_bx2(v.Nh));
 
 	o.v_P = float4(mul(m_WV, v.P).xyz, v.Nh.w );

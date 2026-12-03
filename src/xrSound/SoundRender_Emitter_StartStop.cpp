@@ -7,6 +7,7 @@
 
 void CSoundRender_Emitter::start(ref_sound* _owner, BOOL _loop, float delay)
 {
+    m_occlusion_cache.Invalidate();
 	PROF_EVENT("CSoundRender_Emitter::start");
 	starting_delay = delay;
 
@@ -37,6 +38,7 @@ void CSoundRender_Emitter::start(ref_sound* _owner, BOOL _loop, float delay)
 
 void CSoundRender_Emitter::i_stop()
 {
+    m_occlusion_cache.Invalidate();
 	bRewind = FALSE;
 	if (target) SoundRender->i_stop(this);
 	if (owner_data)
@@ -57,6 +59,7 @@ void CSoundRender_Emitter::stop(BOOL bDeffered)
 
 void CSoundRender_Emitter::rewind()
 {
+    m_occlusion_cache.Invalidate();
 	bStopping = FALSE;
 
 	float fTime = SoundRender->Timer.GetElapsed_sec();
@@ -71,6 +74,7 @@ void CSoundRender_Emitter::rewind()
 
 void CSoundRender_Emitter::pause(BOOL bVal, int id)
 {
+    m_occlusion_cache.Invalidate();
 	if (bVal)
 	{
 		if (0 == iPaused) iPaused = id;

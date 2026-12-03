@@ -19,7 +19,7 @@ xr_token fsr3_quality_token[] = {
     {"performance", 3}, {"ultra_performance", 4}, {nullptr, 0}
 };
 u32 ps_r_dlss_preset = 0;
-float ps_r_dlss_sharpness = 0.0f;
+float ps_r_dlss_sharpness = 0.4f;
 int ps_r_upscaler_jitter = 1;
 int ps_r_upscaler_motion = 1;
 int ps_r_upscaler_alpha_motion = 1;
@@ -532,6 +532,17 @@ int ps_r__tex_evict_interval   = 600;
 //AVO: detail draw radius
 Flags32 ps_common_flags = {0}; // r1-only
 u32 ps_steep_parallax = 0;
+int ps_r__detail_shadow_cull = 0;
+int ps_r__detail_rows = 1;
+int ps_r__detail_inst = 1;
+int ps_r__detail_inst_res = 1;
+int ps_r__detail_merge = 1;
+int ps_r__detail_occ = 1;
+int ps_r__detail_occ_first = 1;
+int ps_r__detail_thin = 0;
+float ps_r__detail_thin_start = 50.f;
+float ps_r__detail_thin_keep = 0.25f;
+float ps_r__detail_thin_band = 4.f;
 int ps_r__detail_radius = 49;
 #ifdef DETAIL_RADIUS // управление радиусом отрисовки травы
 u32 dm_size = 24;
@@ -1904,6 +1915,17 @@ void xrRender_initconsole()
 	CMD3(CCC_Mask, "r__fast_details_update" ,&ps_r2_ls_flags, R2FLAG_FAST_DETAILS_UPDATE);
 
 #ifdef DETAIL_RADIUS
+	CMD4(CCC_Integer, "r__detail_shadow_cull", &ps_r__detail_shadow_cull, 0, 1);
+	CMD4(CCC_Integer, "r__detail_rows", &ps_r__detail_rows, 0, 1);
+	CMD4(CCC_Integer, "r__detail_inst", &ps_r__detail_inst, 0, 1);
+	CMD4(CCC_Integer, "r__detail_inst_res", &ps_r__detail_inst_res, 0, 1);
+	CMD4(CCC_Integer, "r__detail_merge", &ps_r__detail_merge, 0, 1);
+	CMD4(CCC_Integer, "r__detail_occ", &ps_r__detail_occ, 0, 1);
+	CMD4(CCC_Integer, "r__detail_occ_first", &ps_r__detail_occ_first, 0, 1);
+	CMD4(CCC_Integer, "r__detail_thin", &ps_r__detail_thin, 0, 1);
+	CMD4(CCC_Float, "r__detail_thin_start", &ps_r__detail_thin_start, 1.f, 250.f);
+	CMD4(CCC_Float, "r__detail_thin_keep", &ps_r__detail_thin_keep, 0.f, 1.f);
+	CMD4(CCC_Float, "r__detail_thin_band", &ps_r__detail_thin_band, 1.f, 250.f);
 	CMD4(CCC_detail_radius, "r__detail_radius", &ps_r__detail_radius, 0, 250);
 	CMD3(CCC_Mask, "r__clear_models_on_unload", &psDeviceFlags2, rsClearModels); //Alundaio
 	CMD3(CCC_Mask, "r__clear_resources_on_unload", &psDeviceFlags2, rsClearAllResources);

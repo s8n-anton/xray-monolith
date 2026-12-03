@@ -18,38 +18,6 @@
 
 using namespace R_dsgraph;
 
-// pip object-space render (skinning) matrix of the lens bone, the SVP eyepiece uses it so a skinned
-// scope lens follows its bone through ADS and sway instead of the kinematics root
-bool CSkeletonX::SVP_LensBoneXform(Fmatrix& out)
-{
-	if (!Parent)
-		return false;
-	u16 bone;
-	if (RenderMode == RM_SINGLE)
-		bone = (u16)RMS_boneid;
-	else if (BonesUsed.size())
-		bone = BonesUsed[0];
-	else
-		return false;
-	out = Parent->LL_GetBoneInstance(bone).mRenderTransform;
-	return true;
-}
-
-// pip lens bone visibility, hidden markswitch lens meshes must not win the eyepiece pick
-bool CSkeletonX::SVP_LensBoneVisible()
-{
-	if (!Parent)
-		return true;
-	u16 bone;
-	if (RenderMode == RM_SINGLE)
-		bone = (u16)RMS_boneid;
-	else if (BonesUsed.size())
-		bone = BonesUsed[0];
-	else
-		return true;
-	return !!Parent->LL_GetBoneVisible(bone);
-}
-
 // pip forward the owning kinematics measured lens fit, lets the render side query detection
 // from a lens leaf visual, false when unparented
 bool CSkeletonX::SVP_GetLensDetection(SLensDetection& out)
@@ -63,18 +31,16 @@ bool CSkeletonX::SVP_GetLensDetection(SLensDetection& out)
 // render and the scope draws later in the frame must not pick up a newer pose
 void CDSGraphManager::svp_latch_hud_poses()
 {
-	m_svp_pose.count = 0;
+	m_svp_pose.entries.clear();
 	m_svp_pose.frame = Device.dwFrame;
 	auto grab = [this](Fmatrix* p)
 	{
-		if (!p || m_svp_pose.count >= 8)
+		if (!p)
 			return;
-		for (u32 i = 0; i < m_svp_pose.count; ++i)
-			if (m_svp_pose.src[i] == p)
+		for (auto& entry : m_svp_pose.entries)
+			if (entry.source == p)
 				return;
-		m_svp_pose.src[m_svp_pose.count] = p;
-		m_svp_pose.val[m_svp_pose.count] = *p;
-		++m_svp_pose.count;
+		m_svp_pose.entries.push_back({p, *p});
 	};
 	for (auto& n : RGraph.mapHUD)
 		grab(n.pMatrix);
@@ -85,6 +51,28 @@ void CDSGraphManager::svp_latch_hud_poses()
 		grab(n.pMatrix);
 	for (auto& n : RGraph.mapReflexHUDSorted)
 		grab(n.pMatrix);
+
+#if RENDER == R_R4
+	svp_begin_hud_bones();
+	auto capture = [&](auto& nodes)
+	{
+		for (auto& node : nodes)
+		{
+			grab(node.pMatrix);
+			if (auto* skeleton = fast_dynamic_cast<CSkeletonX*>(node.pVisual))
+				skeleton->SVP_CaptureHudBones();
+		}
+	};
+	capture(RGraph.mapHUD);
+	capture(RGraph.mapHUDSorted.Sorted);
+	capture(RGraph.mapHUDSorted.Emissive);
+	capture(RGraph.mapHUDSorted.Wmark);
+	capture(RGraph.mapHUDSorted.Distort);
+	capture(RGraph.mapGraHudLasers);
+	capture(RGraph.mapScopeHUDSorted);
+	capture(RGraph.mapScopeHUDObjective);
+	capture(RGraph.mapReflexHUDSorted);
+#endif
 
 	// lens bones move on the logic thread too, sample them once beside the poses
 	m_svp_bone.count = 0;
@@ -118,9 +106,9 @@ void CDSGraphManager::svp_latch_hud_poses()
 Fmatrix* CDSGraphManager::svp_pose_of(Fmatrix* p)
 {
 	if (m_svp_pose.frame == Device.dwFrame)
-		for (u32 i = 0; i < m_svp_pose.count; ++i)
-			if (m_svp_pose.src[i] == p)
-				return &m_svp_pose.val[i];
+		for (auto& entry : m_svp_pose.entries)
+			if (entry.source == p)
+				return &entry.value;
 	return p;
 }
 
@@ -143,6 +131,9 @@ float g_svp_hud_front_m = 0.f; // scope-body front extent along the axis from th
 void CDSGraphManager::r_dsgraph_render_hud_svp()
 {
 	PROF_EVENT("r_dsgraph_render_hud_svp");
+#if defined(USE_DX11) && RENDER == R_R4
+	SvpHudBoneDraw snapshot(Device.true_pip_on);
+#endif
 	// mode 1 keeps the heuristic body skip, the mode 2 pupil camera near plane replaces it
 	{
 		extern int ps_r__svp_hud_full;

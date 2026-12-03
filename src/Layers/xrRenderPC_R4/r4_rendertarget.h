@@ -246,9 +246,19 @@ public:
     ref_rt rt_gra_linear_color;
     ref_rt rt_gra_post_position;
     ref_rt rt_gra_post_heat;
+    ref_rt rt_gra_nvg_packed;
+    ref_rt rt_gra_nvg_history[2];
+    ref_rt rt_gra_nvg_next[2];
+    unsigned nvg_history_frame = 0;
+    unsigned nvg_history_generation = 0;
+    ref_rt rt_gra_nvg_laser;
+    ref_rt rt_gra_nvg_scope_mark;
+    bool nvg_scope_mark_ready = false;
     ref_rt rt_gra_blur_vectors;
     ref_shader s_gra_motion_resolve;
     ref_shader s_gra_post_inputs;
+    ref_shader s_gra_nvg_washout;
+    ref_shader s_gra_nvg_history;
     ref_shader s_gra_blur_vectors;
     void DrawNativeScreenQuad(ref_selement& element, float width, float height);
     void PrepareBlurMotion();
@@ -428,6 +438,7 @@ public:
 	ref_rt rt_dlss_post_color;
 	ref_rt rt_gra_thermal_overlay;
 	bool thermal_overlay_ready = false;
+	bool optical_overlay_ready = false;
 	bool rendering_thermal_overlay = false;
 	ref_texture t_dlss_output;
 	ref_shader s_postprocess_msaa;
@@ -502,12 +513,13 @@ public:
 	void phase_fakescope(); //crookr
 	void phase_heatvision(); //--DSR-- HeatVision
 	void phase_3DSSReticle_temporal();
-	void phase_3DSSReticle(); // Redotix99: for 3D Shader Based Scopes
+	void phase_3DSSReticle(const ref_rt* legacy_scene = nullptr); // Redotix99: for 3D Shader Based Scopes
 	void phase_svp_capture(); // pip copy the SVP combined color into rt_secondVP for the lens to sample
 	bool svp_nearblur_pass(); // pip near-field defocus dispatch, true when it ran else the caller copies
-	void draw_scope(ref_shader se, std::function<void()> bind); // pip render the scope lens meshes forcing se per phase
+	void draw_scope(ref_shader se, std::function<void()> bind, u32 element = 0); // pip render the scope lens meshes forcing se per phase
 	void EvalSVP_DLSS(const SvpDlssInputs& in); // pip DLSS-SR eval, bilinear-passthrough stub for now (Task 7)
-	void draw_reflex(bool svp = false); // pip render reflex-sight lenses (mapReflexHUDSorted), svp draws them through the entrance-pupil camera
+	void draw_eyepiece_depth();
+	void draw_reflex();
 	bool draw_reflex_proxy(); // pip collimated reflex proxy drawn into rt_secondVP after capture, returns true only on a proven draw
 	void phase_lut();
 	void phase_smaa();
@@ -584,6 +596,8 @@ public:
 	void phase_combine();
 	void phase_combine_volumetric();
 	void phase_pp();
+    void DrawNvgLightPass(ref_rt& destination, ref_selement& element, float eighth = 0.f, const Fvector4* history = nullptr);
+    void StabilizeNvgWashout(float jitterX, float jitterY);
 	void phase_dlss_postprocess();
 	ref_rt& PostprocessColor();
 	ref_rt& PostprocessSource();

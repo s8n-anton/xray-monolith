@@ -8,4 +8,7 @@ u32 svp_render_extent();
 // pip the SVP target extent, one policy for the allocation and the camera projection
 void svp_target_wh(u32& svp_w, u32& svp_h);
 
+bool svp_has_optical_scene();
+float svp_capture_scale();
+
 #endif

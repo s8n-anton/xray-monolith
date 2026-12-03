@@ -27,6 +27,8 @@ private:
 	xr_atomic_u32 MT_frame_rendered;
 	xrCriticalSection m_mt_render_guard;
 
+	bool m_use_moc = false;
+	int m_moc_resolution = -1;
 	void Render_DB(CFrustum& base);
 public:
 	void Load();

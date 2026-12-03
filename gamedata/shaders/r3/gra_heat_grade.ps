@@ -1,0 +1,18 @@
+#include "common.h"
+#include "img_corrections.h"
+#include "check_screenspace_LUT.h"
+#ifdef SSFX_LUT_INUSE
+#include "screenspace_lut.h"
+#endif
+
+Texture2D<float4> gra_heat_image;
+
+float4 main(float4 position : SV_Position) : SV_Target
+{
+    float4 color = gra_heat_image.Load(int3(int2(position.xy), 0));
+    color.rgb = img_corrections(color.rgb);
+#ifdef SSFX_LUT_INUSE
+    color.rgb = ssfx_lut_pp(color.rgb);
+#endif
+    return color;
+}

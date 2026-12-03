@@ -129,7 +129,7 @@ static bool svp_detect_hud(attachable_hud_item* h, SLensDetection& d)
 }
 
 // the active scope hud, the attached scope model carries an addon lens, the weapon model an integral one
-static bool svp_detect_active(SLensDetection& d)
+bool svp_detect_active(SLensDetection& d)
 {
 	if (!ps_r__svp_measured_optics || !g_player_hud)
 		return false;
@@ -158,6 +158,8 @@ float svp_detected_obj_mm()
 	return d.mm > 0.f ? d.mm : -1.f;
 }
 
+static bool svp_native_profiles() { return true; }
+
 #pragma optimize("s",on)
 void console_registrator::script_register(lua_State* L)
 {
@@ -165,6 +167,7 @@ void console_registrator::script_register(lua_State* L)
 	[
 		def("get_console", &console),
 		def("is_svp_active", &is_svp_active),
+		def("svp_native_profiles", &svp_native_profiles),
 		def("svp_detected_offset", &svp_detected_offset),
 		def("svp_detected_obj_mm", &svp_detected_obj_mm),
 

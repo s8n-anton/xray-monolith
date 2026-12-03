@@ -112,7 +112,6 @@ CWeapon::CWeapon()
 
 	m_Offset.identity();
 	m_StrapOffset.identity();
-	isGrenadeLauncherActive = false;
 	
 	m_iAmmoCurrentTotal = 0;
 	m_BriefInfo_CalcFrame = 0;
@@ -516,17 +515,8 @@ void CWeapon::SwitchZoomType()
 
 void CWeapon::ToggleGrenadeLauncher()
 {
-	if (!isGrenadeLauncherActive)
-	{
-		zoomTypeBeforeLauncher = m_zoomtype;
-	}
-
 	if (IsGrenadeLauncherAttached())
-	{
-		isGrenadeLauncherActive = !isGrenadeLauncherActive;
 		SwitchState(eSwitch);
-		return;
-	}
 }
 
 void CWeapon::SetZoomTypeAndParams(u8 zoomType)
@@ -2090,7 +2080,6 @@ void CWeapon::UpdateAddonsVisibility()
 		}
 		else
 		{
-			isGrenadeLauncherActive = false;
 			if (pWeaponVisual->LL_GetBoneVisible(bone_id))
 				pWeaponVisual->LL_SetBoneVisible(bone_id, FALSE, TRUE);
 		}
@@ -2144,6 +2133,13 @@ void CWeapon::InitializeZoomFactor(float power)
 
 float CWeapon::GetElectronicSensorZoom()
 {
+    if (IsZoomed() && m_zoomtype != 0)
+    {
+        const bool dynamic_zoom = m_zoom_params.m_bUseDynamicZoom_Primary ||
+            READ_IF_EXISTS(pSettings, r_bool, cNameSect(), "scope_dynamic_zoom", false);
+        const float power = SDS_Radius(false) > 0.f ? scope_scrollpower : 1.f;
+        return dynamic_zoom ? m_fRTZoomFactor / power : CurrentZoomFactor();
+    }
     const float power = SDS_Radius(m_zoomtype == 1) > 0.f ? scope_scrollpower : 1.f;
     InitializeZoomFactor(power);
     return m_zoom_params.m_bUseDynamicZoom ? m_fRTZoomFactor / power : CurrentZoomFactor();
@@ -3085,6 +3081,18 @@ void CWeapon::AddHUDShootingEffect()
 {
 	if (IsHidden() || ParentIsActor() == false)
 		return;
+
+	auto& viewport = Device.m_SecondViewport;
+	if (Device.true_pip_on && viewport.IsSVPActive() && IsZoomed() && m_zoomtype == 0
+		&& H_Parent() == Level().CurrentViewEntity() && m_pInventory && m_pInventory->ActiveItem() == this)
+	{
+		const u32 now = Device.dwTimeGlobal;
+		const s32 animation_ms = m_bStopAtEndAnimIsRunning && m_dwMotionStartTm == now
+			? s32(m_dwMotionEndTm - now) : 0;
+		// Include the shot animation's blend back to idle, even if the HUD shake is disabled.
+		const u32 recoil_ms = clampr(animation_ms + 100, 500, 1500);
+		viewport.svp_recoil_until.store(now + recoil_ms, std::memory_order_relaxed);
+	}
 
 	// Отдача назад
 	m_fBACKW_ShootingFactor = 1.0f;

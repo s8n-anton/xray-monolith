@@ -253,7 +253,6 @@ namespace R_dsgraph
 #ifdef USE_DX11
         mapDSGraphItems<float, true> mapHUDNativeUi;
         mapDSGraphItems<float, true> mapGraWorldLasers, mapGraHudLasers;
-        bool hasNativeLaser = false;
         bool hasNativeHudAttachments = false;
 #endif
 		mapSorted<float, true, false, false, false> mapHUDSorted;
@@ -267,6 +266,7 @@ namespace R_dsgraph
 #ifdef USE_DX11
 		mapDSGraphItems<float, true> mapScopeHUDSorted;
 		mapDSGraphItems<float, true> mapScopeHUDObjective; // pip the FRONT (objective) scope lens, real geometry for the svpscope-2 camera, never drawn
+		mapDSGraphItems<float, true> mapHeatReflexLenses;
 		mapDSGraphItems<float, true> mapReflexHUDSorted; // pip reflex-sight lenses (iScopeLense==10)
 		mapDSGraphItems<float, false> mapScopeHUD;
 #endif
@@ -340,7 +340,6 @@ namespace R_dsgraph
                 mapHUDNativeUi.clear_and_free();
                 mapGraWorldLasers.clear_and_free();
                 mapGraHudLasers.clear_and_free();
-                hasNativeLaser = false;
 #endif
 				mapHUDSorted.Wmark.clear_and_free();
 				mapHUDSorted.Emissive.clear_and_free();
@@ -357,6 +356,7 @@ namespace R_dsgraph
 				mapScopeHUDSorted.clear_and_free();
 				mapScopeHUDObjective.clear_and_free();
 				mapReflexHUDSorted.clear_and_free();
+				mapHeatReflexLenses.clear_and_free();
 #endif
 			}
 			else
@@ -366,7 +366,6 @@ namespace R_dsgraph
                 mapHUDNativeUi.clear();
                 mapGraWorldLasers.clear();
                 mapGraHudLasers.clear();
-                hasNativeLaser = false;
 #endif
 				mapHUDSorted.Wmark.clear();
 				mapHUDSorted.Emissive.clear();
@@ -383,6 +382,7 @@ namespace R_dsgraph
 				mapScopeHUDSorted.clear();
 				mapScopeHUDObjective.clear();
 				mapReflexHUDSorted.clear();
+				mapHeatReflexLenses.clear();
 #endif
 			}
 		}

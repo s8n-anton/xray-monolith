@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "../xrSound/SoundOcclusionCache.h"
 #include "igame_level.h"
 
 //#include "xr_effgamma.h"
@@ -1017,6 +1018,20 @@ public:
 	}
 };
 
+namespace { int sound_occlusion_cache_option = 1; }
+class CCC_SoundOcclusionCache : public CCC_Integer
+{
+public:
+    CCC_SoundOcclusionCache(LPCSTR name) : CCC_Integer(name, &sound_occlusion_cache_option, 0, 1) {}
+    void Execute(LPCSTR args) override
+    {
+        CCC_Integer::Execute(args);
+        const int before = g_sound_occlusion_cache_enabled.exchange(sound_occlusion_cache_option, std::memory_order_acq_rel);
+        if (before != sound_occlusion_cache_option)
+            g_sound_occlusion_cache_generation.fetch_add(1, std::memory_order_release);
+    }
+};
+
 class CCC_SoundParamsSmoothing : public CCC_Integer
 {
 public:
@@ -1222,6 +1237,7 @@ void CCC_Register()
 	CMD3(CCC_Mask, "snd_efx", &psSoundFlags, ss_EFX);
 	CMD4(CCC_Float, "snd_efx_environment_change_time", &snd_efx_environment_change_time, 0.f, 3.f);
 	CMD4(CCC_Integer, "snd_targets", &psSoundTargets, 32, 1024);
+    CMD1(CCC_SoundOcclusionCache, "snd_occlusion_cache");
 	CMD4(CCC_Integer, "snd_cache_size", &psSoundCacheSizeMB, 8, 256);
 
 	// Distance based delay power

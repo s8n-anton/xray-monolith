@@ -115,6 +115,32 @@ function on_xml_read()
 			end
 		end
 
+        -- Only expose the backend on engines that implement it.
+        if get_console_cmd(nil, "r__hom_moc") ~= nil then
+            for _, top in ipairs(ui_options.options) do
+                if top.id == "video" and top.gr then
+                    for _, sub in ipairs(top.gr) do
+                        if sub.id == "advanced" and sub.gr then
+                            local present, anchor = false, #sub.gr
+                            for i, row in ipairs(sub.gr) do
+                                if row.id == "hom_backend" then present = true end
+                                if row.id == "optimize_shadow_geom" then anchor = i end
+                            end
+                            if not present then
+                                table.insert(sub.gr, anchor + 1, {
+                                    id = "hom_backend", type = "list", val = 2,
+                                    hint = "gra_hom_backend", cmd = "r__hom_moc", def = 0,
+                                    content = {{0, "ui_mm_gra_hom_standard"}, {1, "ui_mm_gra_hom_moc"}},
+                                    no_str = true,
+                                })
+                                need_init_opt_coder = true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
 		if need_init_opt_coder and ui_options.init_opt_coder then
 			ui_options.init_opt_coder()
 		end

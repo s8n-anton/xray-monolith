@@ -79,24 +79,24 @@ static bool resolve_from_section(LPCSTR sect, float zoom_multiple, svp_mags_data
 	return true;
 }
 
-// pip tries the passed section then the parent stripped scope section
-// an unauthored wpn_x_1p59 with parent_section wpn_x resolves from 1p59
+// A legacy weapon variant can store an optic section as its parent-relative suffix.
+LPCSTR svp_legacy_scope_section(LPCSTR sect)
+{
+    LPCSTR parent = READ_IF_EXISTS(pSettings, r_string, sect, "parent_section", NULL);
+    if (!parent || !parent[0])
+        return nullptr;
+    const u32 length = xr_strlen(parent);
+    if (xr_strlen(sect) <= length + 1 || strncmp(sect, parent, length) || sect[length] != '_')
+        return nullptr;
+    const auto suffix = sect + length + 1;
+    return pSettings->section_exist(suffix) ? suffix : nullptr;
+}
+
 svp_mags_data svp_mags_resolve(LPCSTR sect, float zoom_multiple)
 {
-	svp_mags_data out;
-	if (resolve_from_section(sect, zoom_multiple, out))
-		return out;
-
-	LPCSTR parent = READ_IF_EXISTS(pSettings, r_string, sect, "parent_section", NULL);
-	if (parent && parent[0])
-	{
-		const u32 plen = xr_strlen(parent);
-		if (xr_strlen(sect) > plen + 1 && 0 == strncmp(sect, parent, plen) && sect[plen] == '_')
-		{
-			LPCSTR suffix = sect + plen + 1;
-			if (pSettings->section_exist(suffix))
-				resolve_from_section(suffix, zoom_multiple, out);
-		}
-	}
-	return out;
+    svp_mags_data out;
+    if (!resolve_from_section(sect, zoom_multiple, out))
+        if (const auto scope = svp_legacy_scope_section(sect))
+            resolve_from_section(scope, zoom_multiple, out);
+    return out;
 }

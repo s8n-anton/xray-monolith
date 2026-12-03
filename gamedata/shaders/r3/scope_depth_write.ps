@@ -30,7 +30,7 @@ PSOutput main(v_out I)
       : I.hpos.z;
 
 	PSOutput output;
-    output.depth = depth;
+    output.depth = scope_depth_value < 0.0f ? I.hpos.z : depth;
 
     output.g_position = float4(0,0,depth,0);    // only care about depth
     output.g_velocity = float4(0,0,1,1);

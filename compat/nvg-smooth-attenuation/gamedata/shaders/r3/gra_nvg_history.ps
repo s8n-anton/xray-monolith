@@ -1,0 +1,44 @@
+Texture2D<float4> gra_current;
+Texture2D<float2> gra_history;
+Texture2D<float2> gra_motion;
+Texture2D<float> gra_reactive;
+Texture2D<float4> gra_position;
+SamplerState gra_sampler;
+float4 gra_history_params; // jitter in UV, current-frame weight, can reuse history
+
+float2 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
+{
+    const float2 sceneUV = uv + gra_history_params.xy;
+    uint sceneWidth, sceneHeight;
+    gra_position.GetDimensions(sceneWidth, sceneHeight);
+    const int2 sceneSize = int2(sceneWidth, sceneHeight);
+    const int2 scenePixel = clamp(int2(sceneUV * sceneSize), 0, sceneSize - 1);
+    const float depth = max(gra_position.Load(int3(scenePixel, 0)).z, 0.0f);
+    const int2 pixel = int2(position.xy);
+    const float current = gra_current.Load(int3(pixel, 0)).g;
+    if (gra_history_params.w < 0.5f)
+        return float2(current, depth);
+
+    const float2 motion = gra_motion.Load(int3(scenePixel, 0));
+    const float2 previousUV = uv - motion;
+    if (any(previousUV <= 0.0f) || any(previousUV >= 1.0f) ||
+        gra_reactive.Load(int3(scenePixel, 0)) >= 0.5f)
+        return float2(current, depth);
+
+    const float2 previous = gra_history.SampleLevel(gra_sampler, previousUV, 0);
+    uint historyWidth, historyHeight;
+    gra_history.GetDimensions(historyWidth, historyHeight);
+    const float previousDepth = gra_history.Load(int3(int2(previousUV * float2(historyWidth, historyHeight)), 0)).g;
+    if (abs(previousDepth - depth) > max(0.3f, 0.05f * depth))
+        return float2(current, depth);
+
+    // A full dropout at one texel can be jitter. A dark neighbourhood cannot.
+    float support = current;
+    [unroll]
+    for (int y = -2; y <= 2; ++y)
+        [unroll]
+        for (int x = -2; x <= 2; ++x)
+            support = max(support, gra_current.Load(int3(pixel + int2(x, y), 0)).g);
+    const float stable = support > 0.0f ? lerp(previous.r, current, saturate(gra_history_params.z)) : current;
+    return float2(stable, depth);
+}

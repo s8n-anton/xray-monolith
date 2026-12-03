@@ -1,0 +1,100 @@
+/*
+	=====================================================================
+	Addon      : Shader 3D Scopes
+	Link       : https://www.moddb.com/mods/stalker-anomaly/addons/shader-3d-scopes
+	Authors    : LVutner, party_50
+	PiP Author : m22
+
+	God-Queen who fixed everything: MsPizza727
+
+	All credit to original authors.
+	=====================================================================
+*/
+
+#include "scope_common.h"
+
+// Forward declare functions for better error messages
+float3 scope_custom_image(Scope s);
+#include "scope_custom_image.h"
+#include "svp_ocular_glass.h"
+
+float4 scope_custom_reticle(Scope s, out float4 emissive_mark);
+#include "scope_custom_reticle.h"
+
+float scope_custom_shadow(Scope s);
+#include "scope_custom_shadow.h"
+
+float4 scope_custom_lens(Scope s);
+#include "scope_custom_lens.h"
+
+float gra_scope_reactive;
+
+struct scope_output
+{
+    float4 color : SV_Target0;
+    float4 bloom : SV_Target1;
+    float4 mark : SV_Target3;
+};
+
+scope_output main(v_out I)
+{
+    scope = new_Scope(I);
+
+    bool valid = VALID(scope.sfp);
+
+    float4 o;
+    scope_output output;
+    output.mark = 0;
+    output.bloom = 0;
+    if (scope_phase == 0) {
+        discard;
+    }
+
+    if (scope_phase & SCOPE_PHASE_JITTERFIX) {
+        output.color = float4(gra_scope_reactive, 0, 0, 1);
+        return output;
+    }
+
+    if (scope_phase & SCOPE_PHASE_IMAGE) {
+        o = float4(scope_custom_image(scope), 1);
+        // Draw the stock LCD pattern at the final raster pixel, independently of the sensor zoom.
+        if (IMAGE_TYPE == IT_THERMAL || IMAGE_TYPE == IT_THERMAL_COLOR)
+        {
+            o.rgb *= lcd_effect(int2(I.hpos.xy));
+            if (markswitch_current.x < 2)
+                o.rgb = tonemap(o.rgb, I.v_P);
+        }
+    }
+    if (scope_phase & SCOPE_PHASE_RETICLE) {
+        o = scope_custom_reticle(scope, output.mark);
+        if (scope_debug >= 3 && scope.dbg.a > 0.5)
+            o = scope.dbg;
+    }
+
+    if (scope_phase & SCOPE_PHASE_SHADOW) {
+        float c = scope_custom_shadow(I, scope);
+        o = float4(0,0,0,c);
+    }
+
+    if (scope_phase & SCOPE_PHASE_LENS) {
+        // Daylight RGB reflections cannot blend into the packed NVG scene channels.
+        if (scope_passive_optical_nvg())
+            o = 0;
+        else if (optical_glass_active())
+            o = optical_glass_surface(scope, false, output.bloom);
+        else if (!isSVPActive() && zoomRotateFactor() < 0.18 && shader_param_8.x < 1.0 &&
+            optical_glass_strength() > 0.0 && IMAGE_TYPE == IT_NONE &&
+            RETICLE_TYPE != RT_SCREEN && RETICLE_TYPE != RT_FLAT_SCREEN && RETICLE_TYPE != RT_MARK_MAGNIFIER)
+        {
+            o = optical_glass_surface(scope, true, output.bloom);
+            // Return to the existing blend as the weapon is raised in the legacy path.
+            if (zoomRotateFactor() > 0.04)
+                o = lerp(o, scope_custom_lens(I, scope), smoothstep(0.04, 0.18, zoomRotateFactor()));
+        }
+        else
+            o = scope_custom_lens(I, scope);
+    }
+
+    output.color = o;
+    return output;
+}

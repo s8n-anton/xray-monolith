@@ -1,10 +1,12 @@
 #include "stdafx.h"
+#include "../xrRender/svp_constants.h"
 #include "../xrRender/FBasicVisual.h" // pip dxRender_Visual (GetTexture/Render) for draw_scope
 #include "../xrRender/SkeletonX.h" // pip lens bone latch compensation for the skinned lens draws
 #include "../../xrEngine/igame_persistent.h" // pip env-driven eye pupil for the exit-pupil twilight dimming
 #include "../../xrEngine/environment.h"
 #include "../../xrEngine/svp_lua_projection.h"
 #include "Dlss/DlssIntegration.h"
+#include "svp_target.h"
 #if defined(USE_DX11)
 #include "../../../gamedata/shaders/r3/scope_defines.h" // SCOPE_PHASE_* (kept in sync with the shader)
 #endif
@@ -19,15 +21,6 @@ static float svp_objective_mm()
 
 // pip electronic overlay actually on screen, NV shows only with its overlay on (markswitch 0),
 // thermal shows until the overlay is dropped (markswitch < 2)
-static bool svp_overlay_active(float param3x, int markswitch)
-{
-	return (param3x >= 0.5f) && ((param3x < 1.5f) ? (markswitch == 0) : (markswitch < 2));
-}
-// pip thermal-typed optic with its overlay on, near-blur skips these so they keep full DoF
-static bool svp_thermal_active(float param3x, int markswitch)
-{
-	return (param3x >= 1.5f) && svp_overlay_active(param3x, markswitch);
-}
 
 void CRenderTarget::EnsureScopeShaders()
 {
@@ -118,8 +111,7 @@ void CRenderTarget::stamp_svp_corner_mask()
 {
 	// square rt only, a flat panel fills the whole rect and has no dead corner
 	extern int ps_r__svp_flat_window;
-	extern Fvector4 ps_s3ds_param_3;
-	if (Width != Height || (ps_r__svp_flat_window && (int)ps_s3ds_param_3.y == 8))
+	if (Width != Height || (ps_r__svp_flat_window && ReadSvpOptics().IsFlatScreen()))
 		return;
 
 	// corner-triangle leg, a quarter of the side stays clear of the inscribed disc edge
@@ -203,11 +195,50 @@ void CRenderTarget::EvalSVP_DLSS(const SvpDlssInputs& in)
 	HW.pContext->CopyResource(rt_secondVP->pSurface, rt_Generic_0->pSurface);
 }
 
+// Use camera rotation for pupil motion. The authored ADS offset belongs to the lens pose.
+static Fvector2 scope_pupil_motion()
+{
+	static u32 frame = u32(-1);
+	static u32 optic_epoch = 0;
+	static bool was_active = false;
+	static Fvector previous_direction = {};
+	static Fvector2 offset = {};
+	auto& viewport = Device.m_SecondViewport;
+	if (frame == Device.dwFrame)
+		return offset;
+
+	const bool active = viewport.IsSVPActive();
+	if (active && was_active && frame + 1 == Device.dwFrame && optic_epoch == viewport.svp_optic_epoch)
+	{
+		Fvector delta;
+		delta.sub(Device.vCameraDirection, previous_direction);
+		const float dt = clampr(Device.fTimeDelta, 0.001f, 0.10f);
+		const float response = 0.12f / dt;
+		const float blend = 1.f - expf(-dt / 0.065f);
+		Fvector2 target;
+		target.set(delta.dotproduct(Device.vCameraRight) * response, delta.dotproduct(Device.vCameraTop) * response);
+		const float length = sqrtf(target.x * target.x + target.y * target.y);
+		if (length > 0.25f)
+			target.mul(0.25f / length);
+		offset.x += (target.x - offset.x) * blend;
+		offset.y += (target.y - offset.y) * blend;
+	}
+	else
+		offset.set(0.f, 0.f);
+
+	frame = Device.dwFrame;
+	optic_epoch = viewport.svp_optic_epoch;
+	was_active = active;
+	previous_direction.set(Device.vCameraDirection);
+	return offset;
+}
+
 // pip render the captured lens meshes with shader se, the bind callback sets the scope_phase
 // (IMAGE/RETICLE/SHADOW/LENS) that scope_color_write composites into the lens
-void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
+void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind, u32 element)
 {
-	auto elem = se ? se->E[0] : nullptr;
+	SvpHudBoneDraw snapshot(Device.true_pip_on);
+	auto elem = se ? se->E[element] : nullptr;
 	if (!elem || !elem->passes[0])
 		return;
 
@@ -223,6 +254,7 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 	if (lens_diag)
 		s_lens_ms = Device.dwTimeGlobal;
 
+	const Fvector2 pupil_motion = scope_pupil_motion();
 	u32 lens_idx = 0;
 	for (auto& N : RImplementation.GMBase.RGraph.mapScopeHUDSorted)
 	{
@@ -236,10 +268,9 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 		PIX_EVENT_F("scope_lens tex=%s", tex ? tex->cName.c_str() : "none");
 		if (lens_diag)
 		{
-			extern Fvector4 ps_s3ds_param_3;
 			extern float g_pip_scope_magnification, g_pip_scope_min_mag, g_pip_scope_ratio;
 			PipMsg("[SVP-LENS] %u tex %s rtype %d itype %d eyep_r %.4f mag %.2f min %.2f ratio %.2f",
-				lens_idx, tex ? tex->cName.c_str() : "none", (int)ps_s3ds_param_3.y, (int)ps_s3ds_param_3.x,
+				lens_idx, tex ? tex->cName.c_str() : "none", (int)ReadSvpOptics().param3.y, (int)ReadSvpOptics().param3.x,
 				Device.m_SecondViewport.eyepiece.radius, g_pip_scope_magnification, g_pip_scope_min_mag, g_pip_scope_ratio);
 		}
 		++lens_idx;
@@ -261,7 +292,7 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 		{
 			Fmatrix bL, bNow;
 			CSkeletonX* sk = fast_dynamic_cast<CSkeletonX*>(V);
-			if (sk && RImplementation.GMBase.svp_lens_bone_of(V, bL) && sk->SVP_LensBoneXform(bNow))
+			if (sk && !sk->SVP_HasHudBones() && RImplementation.GMBase.svp_lens_bone_of(V, bL) && sk->SVP_LensBoneXform(bNow))
 			{
 				Fmatrix inv;
 				inv.invert(bNow);
@@ -274,6 +305,19 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 		RImplementation.apply_lmaterial();
 
 		RCache.set_c("scope_svp", (int)Device.m_SecondViewport.IsScopeRenderActive());
+        extern float ps_r__svp_optical_glass;
+        const auto glass = ReadSvpOptics().profile;
+        float sky_mix = 0.f;
+        float strength = 0.f;
+        if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
+        {
+            sky_mix = g_pGamePersistent->Environment().CurrentEnv->weight;
+            strength = ps_r__svp_optical_glass;
+        }
+        RCache.set_c("svp_ocular_glass", strength * glass.reflections, sky_mix,
+            strength * glass.distortion, glass.wear);
+        RCache.set_c("svp_ocular_curvature", glass.curvature);
+        RCache.set_c("svp_ocular_bloom_enabled", 0.f);
 		RCache.set_c("scope_debug", (int)scope_debug);
 		Fvector pt = {0, 0, 0};
 		Device.m_SecondViewport.eyepiece.m_W.transform(pt);
@@ -302,6 +346,7 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 			}
 			// z dead lane, no shader reads it. w = eyepiece-fit ratio for the shader optical mag
 			RCache.set_c("svp_optics", kg, par, 0.f, _max(g_pip_scope_ratio, 1.f));
+			RCache.set_c("svp_pupil_motion", pupil_motion.x, pupil_motion.y, 0.5f * kg, 0.f);
 		}
 		// pip scope-local exposure, x = 0 off else 2^bias
 		{
@@ -310,8 +355,6 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 			// y = exit-pupil twilight dimming, exit pupil (ocular*ratio shrunk by zoom) vs the
 			// env-adapted eye pupil squared, electronic sights exempt
 			extern float ps_r__svp_twilight;
-			extern Fvector4 ps_s3ds_param_1;
-			extern Fvector4 ps_s3ds_param_3;
 			extern float g_pip_scope_magnification;
 			extern float g_pip_scope_min_mag;
 			// nvg on = the tube gain owns the scope brightness, our exposure lifts stand down
@@ -337,10 +380,10 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 					pupil_mm = 6.f - 3.5f * _min(envb / 0.25f, 1.f);
 			}
 			float dim = 0.f;
-			extern int ps_markswitch_current;
 			// twilight dims passive optics, NV/thermal are exempt only while their overlay is actually
 			// active (markswitch 0 for NV, < 2 for thermal), else the scope shows a plain image
-			const bool overlay_active = svp_overlay_active(ps_s3ds_param_3.x, ps_markswitch_current);
+			const auto optic = ReadSvpOptics();
+			const bool overlay_active = optic.IsElectronicDisplayOn();
 			if (ps_r__svp_twilight > 0.f && !overlay_active && g_pip_scope_magnification > 0.01f && pupil_mm > EPS)
 			{
 				const float mn = (g_pip_scope_min_mag > 0.01f) ? g_pip_scope_min_mag : g_pip_scope_magnification;
@@ -352,7 +395,7 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 					ep_mm = omm / g_pip_scope_magnification;
 				else
 				{
-					const float xp = (ps_s3ds_param_1.z > 0.01f) ? ps_s3ds_param_1.z : 0.5f;
+					const float xp = (optic.param1.z > 0.01f) ? optic.param1.z : 0.5f;
 					ep_mm = xp * Device.m_SecondViewport.eyepiece.radius * 2000.f * (mn / g_pip_scope_magnification);
 				}
 				// relative brightness is the pupil ratio squared, the legacy model used it linearly
@@ -373,16 +416,15 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 			// pip eyebox half angle from the real exit pupil, the sight anchor bound reads it
 			{
 				extern float ps_r__svp_eyebox;
-				extern int ps_r__svp_authored_optics;
 				extern float g_pip_scope_magnification;
 				extern int ps_r__svp_diag;
 				const float eb_omm = svp_objective_mm();
-				if (ps_r__svp_eyebox > 0.f && ps_r__svp_authored_optics && eb_omm > 0.01f && g_pip_scope_magnification > 0.01f && pupil_mm > EPS)
+				if (ps_r__svp_eyebox > 0.f && optic.authored_optics && eb_omm > 0.01f && g_pip_scope_magnification > 0.01f && pupil_mm > EPS)
 				{
 					const float ep_r = eb_omm * 0.0005f / g_pip_scope_magnification;
 					const float p_r = pupil_mm * 0.0005f;
 					// full-blackout half angle for the sight anchor bound, arm = authored eye relief
-					const float eb_arm = _max(ps_s3ds_param_1.y * 0.01f, 0.05f);
+					const float eb_arm = _max(optic.param1.y * 0.01f, 0.05f);
 					Device.m_SecondViewport.svp_eyebox_rad = atanf((ep_r + p_r) / eb_arm);
 				}
 				else
@@ -397,7 +439,7 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 						{
 							s_ebg_ms = Device.dwTimeGlobal;
 							PipMsg("[SVP-EYEBOX] gated off, authored %d obj_w %.3f obj_mm %.1f mag %.2f pupil %.1f",
-								ps_r__svp_authored_optics, scope_objective_lens_offset.w, ps_s3ds_objective_mm,
+								optic.authored_optics, optic.objective_offset.w, optic.objective_mm,
 								g_pip_scope_magnification, pupil_mm);
 						}
 					}
@@ -410,16 +452,15 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 			const float shadow_g = Device.m_SecondViewport.svp_shadow_gain;
 			{
 				extern float g_pip_scope_magnification;
-				extern Fvector4 ps_s3ds_param_1;
 				st = (g_pip_scope_magnification > 0.01f) ? (g_pip_scope_magnification - 1.f) / 7.f : 0.f;
 				clamp(st, 0.f, 1.f);
 				Device.m_SecondViewport.svp_mag = _max(g_pip_scope_magnification, 0.f);
 				const float snug = 1.3f + (0.55f - 1.3f) * st;
 				float gp = shadow_g * 4.f;
 				clamp(gp, 0.f, 1.f);
-				float z_eff = ps_s3ds_param_1.z * (3.0f + (snug - 3.0f) * gp);
+				float z_eff = optic.param1.z * (3.0f + (snug - 3.0f) * gp);
 				if (z_eff < 0.08f) z_eff = 0.08f;
-				sw_k = 0.4f * z_eff / _max(ps_s3ds_param_1.y, 0.05f);
+				sw_k = 0.4f * z_eff / _max(optic.param1.y, 0.05f);
 			}
 			RCache.set_c("svp_exposure", (ps_r__svp_local_exposure && !nvg_on) ? powf(2.f, ps_r__svp_exposure_bias) : 0.f,
 				nvg_on ? 0.f : dim,
@@ -465,13 +506,12 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 				float fs_onset = 1.f;
 				{
 					extern float g_pip_scope_magnification;
-					extern Fvector4 ps_s3ds_param_1;
 					const float fs_omm = svp_objective_mm();
 					const float fs_fov = Device.m_SecondViewport.svp_fov;
 					if (fs_omm > 0.01f && g_pip_scope_magnification > 0.01f && fs_fov > 0.01f)
 					{
 						const float ep_r = fs_omm * 0.0005f / g_pip_scope_magnification;
-						const float er = _max(ps_s3ds_param_1.y * 0.01f, 0.05f);
+						const float er = _max(optic.param1.y * 0.01f, 0.05f);
 						const float app_half = g_pip_scope_magnification * fs_fov * 0.5f;
 						const float penumbra = _min(atanf(ep_r / er) / app_half, 1.f);
 						fs_onset = 1.f - 0.5f * penumbra;
@@ -485,6 +525,7 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 			}
 		}
 
+		RCache.set_c("gra_scope_reactive", 0.f);
 		bind();
 		V->Render(0);
 	}
@@ -496,25 +537,34 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 
 // pip render reflex-sight lenses (iScopeLense==10) with their own shaders, no-op for an eyepiece-only scope
 // svp draws them through the entrance-pupil camera so a hybrid holo dot magnifies and tracks with the world
-void CRenderTarget::draw_reflex(bool svp)
+void CRenderTarget::draw_eyepiece_depth()
 {
-	// The main HUD reticle follows reconstruction. Keep the magnifier proxy path intact.
-	if (!svp && dlss::Active()) return;
+    const auto optic = ReadSvpOptics();
+    if (optic.HasElectronicImage() || optic.IsScreen() ||
+        RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty())
+        return;
+
+    EnsureScopeShaders();
+    // The optical image covers the ocular in both aim states and every transition frame.
+    draw_scope(s_scope_depth_write, []()
+    {
+        RCache.set_c("scope_phase", 0);
+        RCache.set_c("scope_depth_value", -1.f);
+        RCache.set_Z(TRUE);
+        RCache.set_ZFunc(D3DCMP_LESSEQUAL);
+        RCache.set_ColorWriteEnable(0);
+    });
+    RCache.set_ColorWriteEnable();
+}
+
+void CRenderTarget::draw_reflex()
+{
+	SvpHudBoneDraw snapshot(Device.true_pip_on);
 	PIX_EVENT_F("RENDER_REFLEX_SIGHTS x%u", (u32)RImplementation.GMBase.RGraph.mapReflexHUDSorted.size());
 
 	Fmatrix FTold = Device.mFullTransform;
-	if (svp)
-	{
-		// the svp camera is already active, keep it so the dot lands in the magnified scene
-		Device.mFullTransform.mul(Device.matrices[1].mProject, Device.matrices[1].mView);
-		RCache.set_xform_view(Device.matrices[1].mView);
-		RCache.set_xform_project(Device.matrices[1].mProject);
-	}
-	else
-	{
-		Device.mFullTransform = Device.mFullTransformHud;
-		RCache.set_xform_project(Device.mProjectHud);
-	}
+	Device.mFullTransform = Device.mFullTransformHud;
+	RCache.set_xform_project(Device.mProjectHud);
 	RImplementation.rmNear();
 
 	for (auto& N : RImplementation.GMBase.RGraph.mapReflexHUDSorted)
@@ -527,7 +577,7 @@ void CRenderTarget::draw_reflex(bool svp)
 		{
 			Fmatrix bL, bNow;
 			CSkeletonX* sk = fast_dynamic_cast<CSkeletonX*>(N.pVisual);
-			if (sk && RImplementation.GMBase.svp_lens_bone_of(N.pVisual, bL) && sk->SVP_LensBoneXform(bNow))
+			if (sk && !sk->SVP_HasHudBones() && RImplementation.GMBase.svp_lens_bone_of(N.pVisual, bL) && sk->SVP_LensBoneXform(bNow))
 			{
 				Fmatrix inv;
 				inv.invert(bNow);
@@ -543,8 +593,6 @@ void CRenderTarget::draw_reflex(bool svp)
 
 	RImplementation.rmNormal();
 	Device.mFullTransform = FTold;
-	if (svp)
-		RCache.set_xform_view(Device.mView);
 	RCache.set_xform_project(Device.mProject);
 }
 
@@ -552,10 +600,9 @@ void CRenderTarget::draw_reflex(bool svp)
 // boresight and draw it into the captured svp image so the magnifier carries it, sharp and tracking
 bool CRenderTarget::draw_reflex_proxy()
 {
-	extern Fvector4 ps_s3ds_param_3;
-	extern int ps_markswitch_current;
+	SvpHudBoneDraw snapshot(Device.true_pip_on);
 	// thermal image is pixelated and carries its own reticle, keep the proxy out of it
-	if (svp_thermal_active(ps_s3ds_param_3.x, ps_markswitch_current))
+	if (ReadSvpOptics().IsThermalDisplayOn())
 		return false;
 
 	auto& G = RImplementation.GMBase.RGraph;
@@ -567,7 +614,7 @@ bool CRenderTarget::draw_reflex_proxy()
 		Fmatrix W = *RImplementation.GMBase.svp_pose_of(N.pMatrix);
 		Fmatrix bL, bNow;
 		CSkeletonX* sk = fast_dynamic_cast<CSkeletonX*>(N.pVisual);
-		if (sk && RImplementation.GMBase.svp_lens_bone_of(N.pVisual, bL) && sk->SVP_LensBoneXform(bNow))
+		if (sk && !sk->SVP_HasHudBones() && RImplementation.GMBase.svp_lens_bone_of(N.pVisual, bL) && sk->SVP_LensBoneXform(bNow))
 		{
 			Fmatrix inv; inv.invert(bNow);
 			W.mulB_43(bL);
@@ -769,7 +816,7 @@ static SvpLensProjection current_lens_projection()
 	return result;
 }
 
-void CRenderTarget::phase_3DSSReticle()
+void CRenderTarget::phase_3DSSReticle(const ref_rt* legacy_scene)
 {
 	PIX_EVENT(PHASE_SCOPE_RETICLE);
 
@@ -788,14 +835,12 @@ void CRenderTarget::phase_3DSSReticle()
 		{
 			s_ret_ms = Device.dwTimeGlobal;
 			auto& G = RImplementation.GMBase.RGraph;
-			extern Fvector4 ps_s3ds_param_1;
-			extern Fvector4 ps_s3ds_param_3;
 			extern Fvector4 ps_shader_scope_params;
 			PipMsg("[SVP-RET] path=%s svp=%d lens=%d scope=%u reflex=%u obj=%u rsize=%.2f rtype=%.0f mag=%.2f/%.2f/%.2f w=%.1f hudy=%.1f",
 				(Device.true_pip_on && (svp || has_lens)) ? "pip" : "stock",
 				(int)svp, (int)has_lens,
 				(u32)G.mapScopeHUDSorted.size(), (u32)G.mapReflexHUDSorted.size(), (u32)G.mapScopeHUDObjective.size(),
-				ps_s3ds_param_1.x, ps_s3ds_param_3.y,
+				ReadSvpOptics().param1.x, ReadSvpOptics().param3.y,
 				ps_shader_scope_params.x, ps_shader_scope_params.y, ps_shader_scope_params.z, ps_shader_scope_params.w,
 				g_pGamePersistent ? g_pGamePersistent->m_pGShaderConstants->hud_params.y : 0.f);
 			auto dump = [&](const char* tag, auto& map) {
@@ -826,6 +871,8 @@ void CRenderTarget::phase_3DSSReticle()
 
 		auto M = RImplementation.TargetMain;
 		auto S = RImplementation.TargetSVP;
+		const bool thermal_panel_under_nvg = rendering_thermal_overlay && ps_r2_nightvision > 0
+			&& ReadSvpOptics().IsFlatScreen();
 
 		// a hybrid magnifier drew the holo dot inside the svp already, skip the 1x main-view overlay
 		extern int ps_r__svp_reflex_capture;
@@ -841,7 +888,7 @@ void CRenderTarget::phase_3DSSReticle()
 		RCache.set_Stencil(FALSE);
 		RCache.set_ColorWriteEnable();
 
-		if (!reflex_in_svp)
+		if (!dlss::Active() && !reflex_in_svp)
 			draw_reflex(); // reflex / red dot, both 1x and magnifier
 
 		// composite the eyepiece lens when magnified or a 1x eyepiece was captured, magnified samples
@@ -888,6 +935,7 @@ void CRenderTarget::phase_3DSSReticle()
 			{ PIX_EVENT(SCOPE_PHASE_IMAGE);
 			draw_scope(s_scope_color_write, [svp]() {
 				RCache.set_c("scope_phase", SCOPE_PHASE_IMAGE);
+				RCache.set_c("svp_capture_scale", svp ? svp_capture_scale() : 1.f);
 				auto ts = svp ? RImplementation.TargetSVP : RImplementation.TargetMain;
 				Fvector4 sr; sr.set((float)ts->Width, (float)ts->Height, 1.0f / (float)ts->Width, 1.0f / (float)ts->Height);
 				RCache.set_c("screen_res", sr);
@@ -963,23 +1011,54 @@ void CRenderTarget::phase_3DSSReticle()
 			RCache.set_Stencil(FALSE);
 			RCache.set_ColorWriteEnable();
 
+			if (nvg_scope_mark_ready)
+				RCache.set_RT(rt_gra_nvg_scope_mark->pRT, 3);
 			{ PIX_EVENT(SCOPE_PHASE_RETICLE); draw_scope(s_scope_color_write, []() { RCache.set_c("scope_phase", SCOPE_PHASE_RETICLE); }); }
-			{ PIX_EVENT(SCOPE_PHASE_SHADOW);  draw_scope(s_scope_color_write, []() { RCache.set_c("scope_phase", SCOPE_PHASE_SHADOW); }); }
-			{ PIX_EVENT(SCOPE_PHASE_LENS);    draw_scope(s_scope_color_write, []() { RCache.set_c("scope_phase", SCOPE_PHASE_LENS); }); }
+			if (nvg_scope_mark_ready)
+				RCache.set_RT(nullptr, 3);
+			// The panel is a display. Its frame still occludes it through the normal depth test.
+			if (!thermal_panel_under_nvg)
+			{
+				{ PIX_EVENT(SCOPE_PHASE_SHADOW); draw_scope(s_scope_color_write, []() { RCache.set_c("scope_phase", SCOPE_PHASE_SHADOW); }); }
+				{
+					PIX_EVENT(SCOPE_PHASE_LENS);
+					const auto lens = s_scope_color_write ? s_scope_color_write->E[0] : nullptr;
+					// Only bind an emissive destination for shaders that declare the matching output.
+					const bool glass_bloom = RImplementation.o.ssfx_bloom && !RImplementation.o.dx10_msaa &&
+						M->rt_ssfx_bloom_emissive &&
+						M->rt_ssfx_bloom_emissive->dwWidth == M->rt_Generic_0->dwWidth &&
+						M->rt_ssfx_bloom_emissive->dwHeight == M->rt_Generic_0->dwHeight &&
+						lens && !lens->passes.empty() && lens->passes[0]->constants &&
+						lens->passes[0]->constants->get("svp_ocular_bloom_enabled");
+					if (glass_bloom)
+						RCache.set_RT(M->rt_ssfx_bloom_emissive->pRT, 1);
+					draw_scope(s_scope_color_write, [glass_bloom]() {
+						RCache.set_c("scope_phase", SCOPE_PHASE_LENS);
+						RCache.set_c("svp_ocular_bloom_enabled", glass_bloom ? 1.f : 0.f);
+					});
+					if (glass_bloom)
+						RCache.set_RT(nullptr, 1);
+				}
+			}
 
 			// CUSTOM_DEPTH, let the scope override depth so DOF focuses on the lens image
-			if (!rendering_thermal_overlay)
+			if (!rendering_thermal_overlay && !optical_overlay_ready)
 			{ PIX_EVENT(SCOPE_PHASE_CUSTOM_DEPTH);
 			u_setrt(RImplementation.Target->rt_Position, 0, 0, 0, RImplementation.Target->baseZB);
-			draw_scope(s_scope_depth_write, []() {
+			const bool depth_test_panel = !dlss::Active() && ps_r2_nightvision > 0
+				&& ReadSvpOptics().IsFlatScreen()
+				&& ReadSvpOptics().IsThermalDisplayOn()
+				&& s_scope_depth_write && s_scope_depth_write->E[4];
+			// Mark only the visible display for NVG focus, testing its actual depth against the bezel.
+			draw_scope(s_scope_depth_write, [depth_test_panel]() {
 				RCache.set_c("scope_phase", SCOPE_PHASE_DEPTHWRITE | SCOPE_PHASE_CUSTOM_DEPTH);
-				RCache.set_c("scope_depth_value", 1.0f);
-			});
+				RCache.set_c("scope_depth_value", depth_test_panel ? -1.0f : 1.0f);
+			}, depth_test_panel ? 4 : 0);
 			}
 
 			// In magnified ADS the lens owns its aperture. Reflexes outside it already drew
 			// in the main view; a coaxial hybrid can still use the proxy inside the scope image.
-			if (!svp)
+			if (!svp && !dlss::Active())
 			{
 				u_setrt(M->rt_Generic_0, nullptr, M->rt_Position, M->baseZB);
 				RCache.set_CullMode(CULL_CCW);
@@ -998,23 +1077,34 @@ void CRenderTarget::phase_3DSSReticle()
 	// legacy 3D-fake / fake-SVP reticle, the stock path when true_pip is off
 	HW.pContext->CopyResource(rt_Generic_2->pTexture->surface_get(), RImplementation.Target->rt_Position->pTexture->surface_get());
 
-	HW.pContext->CopyResource(rt_Generic_temp->pTexture->surface_get(), rt_Generic_0->pTexture->surface_get());
+    const auto& scene = legacy_scene ? *legacy_scene : rt_Generic_0;
+    HW.pContext->CopyResource(rt_Generic_temp->pTexture->surface_get(), scene->pTexture->surface_get());
 
-	u_setrt(RImplementation.Target->rt_Generic_0, RImplementation.Target->rt_Position, 0, HW.pBaseZB);
+    if (legacy_scene)
+        u_setrt(rt_Generic_0, nullptr, nullptr, dlss::SceneDepth());
+    else
+        u_setrt(RImplementation.Target->rt_Generic_0, RImplementation.Target->rt_Position, 0, HW.pBaseZB);
 
 	RCache.set_CullMode(CULL_CCW);
 	RCache.set_Stencil(FALSE);
 	RCache.set_ColorWriteEnable();
 
+	if (nvg_scope_mark_ready)
+		RCache.set_RT(rt_gra_nvg_scope_mark->pRT, 3);
 	RImplementation.render_Reticle();
+	if (nvg_scope_mark_ready)
+		RCache.set_RT(nullptr, 3);
 
 	// pip reflexes captured into mapReflexHUDSorted draw here for the fallback optics,
 	// the map is empty when true_pip is off
-	u_setrt(RImplementation.Target->rt_Generic_0, RImplementation.Target->rt_Position, 0, HW.pBaseZB);
-	RCache.set_CullMode(CULL_CCW);
-	RCache.set_Stencil(FALSE);
-	RCache.set_ColorWriteEnable();
-	draw_reflex();
+	if (!legacy_scene && !dlss::Active())
+	{
+		u_setrt(RImplementation.Target->rt_Generic_0, RImplementation.Target->rt_Position, 0, HW.pBaseZB);
+		RCache.set_CullMode(CULL_CCW);
+		RCache.set_Stencil(FALSE);
+		RCache.set_ColorWriteEnable();
+		draw_reflex();
+	}
 
 	// the capture maps clear at the main-pass combine tail now, past every consumer, the frame-start
 	// clear + per-frame rebuild cover staleness on the fallback path too

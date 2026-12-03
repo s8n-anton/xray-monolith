@@ -149,13 +149,14 @@ public:
 	};
 
 	template<typename T, bool Reverse>
-	void r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T, Reverse>& graph, bool _clear = true);
+	void r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T, Reverse>& graph, bool _clear = true,
+		const Fvector4* scope_hud_params = nullptr, bool (*accept)(const ShaderElement&) = nullptr);
 	void r_dsgraph_capture_hud();
 #if RENDER == R_R4
 	void r_dsgraph_extract_native_ui();
 	void r_dsgraph_render_native_ui(bool renderHudUi);
 	void r_dsgraph_extract_native_lasers();
-	void r_dsgraph_render_native_lasers();
+	void r_dsgraph_render_native_lasers(bool world, bool hud);
 #endif
 	void r_dsgraph_render_hud(bool _clear = true);
 	void r_dsgraph_render_hud_svp();
@@ -163,9 +164,8 @@ public:
 	// late scope draws reuse the exact pose the housing drew with
 	struct
 	{
-		Fmatrix* src[8];
-		Fmatrix val[8];
-		u32 count{};
+		struct Entry { Fmatrix* source; Fmatrix value; };
+		xr_vector<Entry> entries;
 		u32 frame{u32(-1)};
 	} m_svp_pose;
 	void svp_latch_hud_poses();
@@ -184,7 +184,7 @@ public:
 	void r_dsgraph_render_lods(bool _setup_zb, bool _clear);
 	void r_dsgraph_render_sorted(bool render_hud = true);
 	void r_dsgraph_render_sorted_hud();
-	void r_dsgraph_render_emissive(bool clear = true, bool renderHUD = false);
+	void r_dsgraph_render_emissive(bool clear = true, bool renderHUD = false, bool renderHudEmissive = true);
 	void r_dsgraph_render_wmarks();
 	void r_dsgraph_render_distort();
 

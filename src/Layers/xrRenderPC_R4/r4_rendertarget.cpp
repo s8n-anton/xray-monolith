@@ -107,6 +107,74 @@ public:
     }
 };
 
+class CBlender_gra_nvg_washout : public IBlender
+{
+public:
+    CBlender_gra_nvg_washout() { description.CLS = 0; }
+    LPCSTR getComment() override { return "Reconstructed NVG light signal"; }
+    BOOL canBeDetailed() override { return FALSE; }
+    BOOL canBeLMAPped() override { return FALSE; }
+    void Compile(CBlender_Compile& C) override
+    {
+        IBlender::Compile(C);
+        if (C.iElement > 3) return;
+        const bool pack = C.iElement == 0;
+        const bool first = C.iElement == 1;
+        C.r_Pass("gra_screen", pack ? "gra_nvg_pack_light" :
+            first ? "gra_nvg_washout_first" : "gra_nvg_washout_second", FALSE, FALSE, FALSE);
+        if (pack)
+        {
+            C.r_dx10Texture("gra_scene", r2_RT_albedo);
+            C.r_dx10Texture("gra_light", r2_RT_generic0);
+            C.r_dx10Texture("gra_thermal_screen", "$user$gra_thermal_overlay");
+        }
+        else
+        {
+            C.r_dx10Texture("gra_light", first ? "$user$dlss_output" :
+                C.iElement == 2 ? r2_RT_blur_h_4 : r2_RT_blur_h_8);
+            const u32 sampler = C.r_dx10Sampler("gra_sampler");
+            C.i_dx10Address(sampler, D3DTADDRESS_CLAMP);
+            C.i_dx10Filter(sampler, D3DTEXF_LINEAR, D3DTEXF_NONE, D3DTEXF_LINEAR);
+            C.r_ColorWriteEnable(false, true, false, false);
+        }
+        C.r_End();
+    }
+};
+
+class CBlender_gra_nvg_history : public IBlender
+{
+public:
+    CBlender_gra_nvg_history() { description.CLS = 0; }
+    LPCSTR getComment() override { return "NVG washout history"; }
+    BOOL canBeDetailed() override { return FALSE; }
+    BOOL canBeLMAPped() override { return FALSE; }
+    void Compile(CBlender_Compile& C) override
+    {
+        IBlender::Compile(C);
+        if (C.iElement > 3) return;
+        const bool update = C.iElement < 2;
+        const bool eighth = C.iElement % 2 != 0;
+        C.r_Pass("gra_screen", update ? "gra_nvg_history" : "gra_nvg_history_copy", FALSE, FALSE, FALSE);
+        if (update)
+        {
+            C.r_dx10Texture("gra_current", eighth ? r2_RT_blur_8 : r2_RT_blur_4);
+            C.r_dx10Texture("gra_history", eighth ? "$user$gra_nvg_history_8" : "$user$gra_nvg_history_4");
+            C.r_dx10Texture("gra_motion", "$user$gra_motion");
+            C.r_dx10Texture("gra_reactive", "$user$gra_reactive");
+            C.r_dx10Texture("gra_position", r2_RT_P);
+            const u32 sampler = C.r_dx10Sampler("gra_sampler");
+            C.i_dx10Address(sampler, D3DTADDRESS_CLAMP);
+            C.i_dx10Filter(sampler, D3DTEXF_LINEAR, D3DTEXF_NONE, D3DTEXF_LINEAR);
+        }
+        else
+        {
+            C.r_dx10Texture("gra_current", eighth ? "$user$gra_nvg_history_8" : "$user$gra_nvg_history_4");
+            C.r_ColorWriteEnable(false, true, false, false);
+        }
+        C.r_End();
+    }
+};
+
 class CBlender_gra_inputs : public IBlender
 {
 public:
@@ -125,6 +193,11 @@ public:
         C.r_dx10Texture("gra_position", r2_RT_P);
         C.r_dx10Texture("gra_heat", r2_RT_heat);
         C.r_dx10Texture("gra_legacy_motion", r2_RT_ssfx_motion_vectors);
+        if (C.iElement == 1)
+        {
+            C.r_dx10Texture("gra_thermal_screen", "$user$gra_thermal_overlay");
+            C.r_dx10Sampler("smp_rtlinear");
+        }
         C.r_End();
     }
 };
@@ -1531,7 +1604,21 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
         rt_gra_linear_color.create("$user$gra_linear_color", (isMain ? dlss::RenderWidth() : Width), (isMain ? dlss::RenderHeight() : Height), D3DFMT_A16B16G16R16F);
         rt_gra_post_position.create("$user$gra_post_position", Device.dwWidth, Device.dwHeight, D3DFMT_A16B16G16R16F);
         rt_gra_post_heat.create("$user$gra_post_heat", Device.dwWidth, Device.dwHeight, D3DFMT_A8R8G8B8);
+        rt_gra_nvg_laser.create("$user$gra_nvg_laser", Device.dwWidth, Device.dwHeight, D3DFMT_A8R8G8B8);
+        rt_gra_nvg_scope_mark.create("$user$gra_nvg_scope_mark", dlss::RenderWidth(), dlss::RenderHeight(), D3DFMT_A8R8G8B8);
         rt_gra_blur_vectors.create("$user$gra_blur_vectors", (isMain ? dlss::RenderWidth() : Width), (isMain ? dlss::RenderHeight() : Height), D3DFMT_A16B16G16R16F);
+        if (dlss::NvgWashoutAvailable())
+        {
+            rt_gra_nvg_packed.create("$user$gra_nvg_packed", dlss::RenderWidth(), dlss::RenderHeight(), D3DFMT_A8R8G8B8);
+            CBlender_gra_nvg_washout washout;
+            s_gra_nvg_washout.create(&washout, "gra_nvg_washout");
+            rt_gra_nvg_history[0].create("$user$gra_nvg_history_4", rt_blur_4->dwWidth, rt_blur_4->dwHeight, D3DFMT_G16R16F);
+            rt_gra_nvg_history[1].create("$user$gra_nvg_history_8", rt_blur_8->dwWidth, rt_blur_8->dwHeight, D3DFMT_G16R16F);
+            rt_gra_nvg_next[0].create("$user$gra_nvg_next_4", rt_blur_4->dwWidth, rt_blur_4->dwHeight, D3DFMT_G16R16F);
+            rt_gra_nvg_next[1].create("$user$gra_nvg_next_8", rt_blur_8->dwWidth, rt_blur_8->dwHeight, D3DFMT_G16R16F);
+            CBlender_gra_nvg_history history;
+            s_gra_nvg_history.create(&history, "gra_nvg_history");
+        }
         CBlender_gra_inputs inputs;
         s_gra_motion_resolve.create(&inputs, "gra_motion_resolve");
         s_gra_post_inputs.create(&inputs, "gra_post_inputs");

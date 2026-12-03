@@ -327,6 +327,18 @@ public:
 	virtual void level_Unload();
 
 	ID3DBaseTexture* texture_load(LPCSTR fname, u32& msize, bool bStaging = false);
+	struct ShaderCompileOptions
+	{
+		D3D_SHADER_MACRO defines[128];
+		char sh_name[MAX_PATH];
+		char c_smapsize[32], c_sun_shafts[32], c_ssao[32], c_sun_quality[32], c_smaa_quality[32];
+		char c_ssfx_sss_dir_quality[32], c_ssfx_sss_omni_quality[32], c_ssfx_terrain_pom_refine[32];
+		char c_ssfx_pom_refine[32], c_ssfx_il[32], c_ssfx_ao[32], c_ssfx_water[32], c_ssfx_water_parallax[32];
+		char c_ssr_quality[32], c_rain_quality[32], c_inter_grass[32], c_shader_bus[32];
+		char samples[2];
+	};
+	void shader_compile_options(ShaderCompileOptions& options, int skinning) const;
+	LPCSTR shader_compile_target(LPCSTR entry, LPCSTR target) const;
 	virtual HRESULT shader_compile(
 		LPCSTR name,
 		DWORD const* pSrcData,

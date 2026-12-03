@@ -18,6 +18,9 @@ void CRenderTarget::phase_blur()
 	//Full resolution
 	float w = float(RenderScreenWidth());
 	float h = float(RenderScreenHeight());
+#if defined(USE_DX11)
+	const auto nvg_jitter = !dlss::UsesFsr() && ps_r2_nightvision > 0 ? dlss::RasterJitter() : dlss::Offset{};
+#endif
 
 	Fvector2 p0, p1;
 #if defined(USE_DX10) || defined(USE_DX11)
@@ -52,6 +55,12 @@ void CRenderTarget::phase_blur()
 
 	// Draw COLOR
 	RCache.set_Element(s_blur->E[0]);
+#if defined(USE_DX11)
+	RCache.set_c("gra_nvg_scene_jitter", nvg_jitter.x, nvg_jitter.y, 0.f, 0.f);
+#if RENDER == R_R4
+	RCache.set_c("gra_thermal_ready", thermal_overlay_ready && ps_r2_nightvision > 0 ? 1.f : 0.f);
+#endif
+#endif
 	RCache.set_c("blur_params", 1.0, 0.0, w, h);
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
@@ -103,6 +112,9 @@ void CRenderTarget::phase_blur()
 
 	// Draw COLOR
 	RCache.set_Element(s_blur->E[2]);
+#if defined(USE_DX11)
+	RCache.set_c("gra_nvg_scene_jitter", nvg_jitter.x, nvg_jitter.y, 0.f, 0.f);
+#endif
 	RCache.set_c("blur_params", 1.0, 0.0, w, h);
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
@@ -154,6 +166,9 @@ void CRenderTarget::phase_blur()
 
 	// Draw COLOR
 	RCache.set_Element(s_blur->E[4]);
+#if defined(USE_DX11)
+	RCache.set_c("gra_nvg_scene_jitter", nvg_jitter.x, nvg_jitter.y, 0.f, 0.f);
+#endif
 	RCache.set_c("blur_params", 1.0, 0.0, w, h);
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);

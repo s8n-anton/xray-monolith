@@ -30,7 +30,7 @@ void CRender::Calculate()
 		(void)logged;
 	}
     auto& sensor = Device.m_SecondViewport;
-    sensor.electronic_sensor_active = ps_r__svp_electronic_live && Device.true_pip_supported &&
+    sensor.electronic_sensor_active = Device.true_pip_supported &&
         scope_svp_enabled && !sensor.IsSVPActive() && sensor.electronic_sensor_requested && sensor.electronic_sensor_visible &&
         Device.dwFrame - sensor.electronic_sensor_frame < 2;
 	Device.true_pip_on = Device.true_pip_supported && scope_svp_enabled && sensor.IsScopeRenderActive();

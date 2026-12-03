@@ -1,5 +1,8 @@
 #include "stdafx.h"
 #include "RenderDimensions.h"
+#if defined(USE_DX11) && RENDER == R_R4
+#include "FVisual.h"
+#endif
 #include "../../xrEngine/environment.h"
 
 #if defined(USE_DX11)
@@ -31,6 +34,11 @@ void CRenderTarget::phase_nightvision()
 #if defined(USE_DX10) || defined(USE_DX11)
 #if defined(USE_DX11)
     ref_rt& dest_rt = PostprocessColor();
+#if RENDER == R_R4
+    // Bind the output before the backend binds the scene SRV.
+    RCache.Invalidate();
+    HW.pContext->OMSetRenderTargets(1, &dest_rt->pRT, nullptr);
+#endif
 #else
 	ref_rt& dest_rt = RImplementation.o.dx10_msaa ? rt_Generic : rt_Color;
 #endif
@@ -54,6 +62,11 @@ void CRenderTarget::phase_nightvision()
 	RCache.set_Element(s_nightvision->E[ps_r2_nightvision]);
 #if defined(USE_DX11)
 	RCache.set_c("gra_nvg_dlss_palette", match_dlss_palette ? 1.f : 0.f);
+	RCache.set_c("gra_nvg_has_laser_buffer", rt_gra_nvg_laser ? 1.f : 0.f);
+	RCache.set_c("gra_nvg_has_scope_mark", nvg_scope_mark_ready ? 1.f : 0.f);
+#if RENDER == R_R4
+	RCache.set_c("gra_thermal_ready", thermal_overlay_ready ? 1.f : 0.f);
+#endif
 #endif
 
 	//Set geometry
@@ -199,6 +212,11 @@ void CRenderTarget::phase_heatvision()
 	ref_rt& dest_rt = RImplementation.o.dx10_msaa ? rt_Generic : rt_Color;
 #endif
 	u_setrt(dest_rt, nullptr, nullptr, nullptr);
+#if defined(USE_DX11) && RENDER == R_R4
+	// Release the source scene from the output merger before applying SRVs.
+	if (dlss::Configured())
+		HW.pContext->OMSetRenderTargets(1, &dest_rt->pRT, nullptr);
+#endif
 #else
 	u_setrt(rt_Generic_0, nullptr, nullptr, nullptr);
 #endif		
@@ -223,6 +241,47 @@ void CRenderTarget::phase_heatvision()
 
 #if defined(USE_DX10) || defined(USE_DX11)
 #if defined(USE_DX11)
+#if RENDER == R_R4
+	auto& graph = RImplementation.GMBase.RGraph;
+	if (this == RImplementation.TargetMain && s_heatvision->E[2] && s_heatvision->E[3]
+		&& (!graph.mapScopeHUDSorted.empty() || !graph.mapHeatReflexLenses.empty()))
+	{
+		const Fmatrix previousTransform = Device.mFullTransform;
+		Device.mFullTransform = Device.mFullTransformHud;
+		RCache.set_xform_project(Device.mProjectHud);
+		RImplementation.rmNear();
+
+		const auto drawLenses = [&](const auto& lenses, ref_selement& element)
+		{
+			RCache.set_Element(element);
+			RCache.set_CullMode(CULL_NONE);
+			RCache.set_Stencil(FALSE);
+			RCache.set_ColorWriteEnable();
+			for (const auto& lens : lenses)
+			{
+				if (!lens.pVisual || !lens.pMatrix)
+					continue;
+				RCache.set_xform_world(*RImplementation.GMBase.svp_pose_of(lens.pMatrix));
+				lens.pVisual->Render(0);
+			}
+		};
+
+		// 3DSS can write custom DOF depth into the scope disc. Its glass
+		// is already composited at this footprint, so use the same coverage.
+		drawLenses(graph.mapScopeHUDSorted, s_heatvision->E[2]);
+		if (!graph.mapHeatReflexLenses.empty())
+		{
+			auto* depth = RImplementation.o.dx10_msaa ? rt_MSAADepth->pZRT : HW.pBaseZB;
+			u_setrt(dest_rt, nullptr, nullptr, depth);
+			drawLenses(graph.mapHeatReflexLenses, s_heatvision->E[3]);
+		}
+		Device.mFullTransform = previousTransform;
+		RCache.set_xform_project(Device.mProject);
+		RImplementation.rmNormal();
+	}
+	if (this == RImplementation.TargetMain)
+		graph.mapHeatReflexLenses.clear();
+#endif
     HW.pContext->CopyResource(PostprocessSource()->pSurface, dest_rt->pSurface);
 #else
 	HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), dest_rt->pTexture->surface_get());

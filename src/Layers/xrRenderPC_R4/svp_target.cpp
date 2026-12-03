@@ -1,6 +1,28 @@
 #include "stdafx.h"
+#include "../xrRender/svp_constants.h"
 #include "r4.h"
 #include "svp_target.h"
+
+bool svp_has_optical_scene()
+{
+	const auto optic = ReadSvpOptics();
+	return Device.true_pip_on && !optic.HasElectronicImage() && !optic.IsScreen();
+}
+
+float svp_capture_scale()
+{
+	if (!svp_has_optical_scene() || !RImplementation.TargetMain)
+		return 1.f;
+
+	// Old shader packs still sample the whole image, so keep their original projection.
+	const auto& shader = RImplementation.TargetMain->s_scope_color_write;
+	const auto element = shader ? shader->E[0] : nullptr;
+	if (!element || element->passes.empty() || !element->passes[0]->constants ||
+		!element->passes[0]->constants->get("svp_capture_scale"))
+		return 1.f;
+
+	return 1.4f;
+}
 
 // pip SVP scene render extent, EXACT svp_height at gate 0 (byte-identical to stock, no scale and no
 // even rounding), scaled + even-rounded for the upscaler only once the DLSS scaffolding is on
@@ -13,9 +35,8 @@ u32 svp_render_extent()
 		u32 base = Device.svp_height();
 		const float disc = Device.m_SecondViewport.svp_disc_applied;
 		extern int ps_r__svp_flat_window;
-		extern Fvector4 ps_s3ds_param_3;
 		extern float ps_r__svp_adaptive_res;
-		if (ps_r__svp_flat_window && (int)ps_s3ds_param_3.y == 8 && disc > 1.0f)
+		if (ps_r__svp_flat_window && ReadSvpOptics().IsFlatScreen() && disc > 1.0f)
 		{
 			// a flat panel (binocular) fills far more screen than a round ocular disc, size the square SVP
 			// up to the panel extent so the wide window is not upscaled, capped at the main height for cost
@@ -67,14 +88,13 @@ static inline u32 svp_quant32(u32 v) { return (v + 31u) & ~31u; }
 // shapes the square down to the lens aspect (aspect is major/minor so always >= 1), else square
 void svp_target_wh(u32& svp_w, u32& svp_h)
 {
-	u32 svp_side = svp_quant32(svp_render_extent());
+	u32 svp_side = svp_quant32(u32(ceilf(float(svp_render_extent()) * svp_capture_scale())));
 	if (svp_side < 64)
 		svp_side = 64;
 	svp_w = svp_h = svp_side;
 	extern int ps_r__svp_flat_window;
-	extern Fvector4 ps_s3ds_param_3;
 	const float pa = Device.m_SecondViewport.svp_panel_aspect;
-	if (ps_r__svp_flat_window && (int)ps_s3ds_param_3.y == 8 && pa > 1.01f)
+	if (ps_r__svp_flat_window && ReadSvpOptics().IsFlatScreen() && pa > 1.01f)
 	{
 		svp_h = svp_quant32(u32(svp_side / pa));
 		if (svp_h < 64)

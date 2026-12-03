@@ -3,6 +3,7 @@
 #pragma once
 
 #include "soundrender.h"
+#include "SoundOcclusionCache.h"
 #include "SoundRender_Core.h"
 #include "soundrender_environment.h"
 
@@ -31,6 +32,8 @@ public:
 
 private:
 	bool need_preplay_update;
+    SoundOcclusionCacheState m_occlusion_cache;
+    Fvector m_occlusion_source{}, m_occlusion_listener{};
 
 public:
 #ifdef DEBUG

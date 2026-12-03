@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "../xrRender/svp_constants.h"
 #include <memory>
 #include "../../xrEngine/igame_persistent.h"
 #include "../xrRender/FBasicVisual.h"
@@ -13,6 +14,13 @@
 #include "../xrRender/SkeletonX.h"              // pip CSkeletonX for the skinned lens bone transform
 #include "svp_camera.h"                         // pip svpCamera + the hud geometry snapshot
 #include "svp_stats.h"                          // pip per-viewport render-stats overlay
+
+static bool thermal_display_under_nvg()
+{
+	const auto optic = ReadSvpOptics();
+	return dlss::ConfiguredForMainView() && ps_r2_nightvision > 0 && optic.IsFlatScreen()
+		&& optic.IsThermalDisplayOn();
+}
 
 // set all per-viewport camera globals from an explicit view/proj/proj_hud
 // called by SetActive, the main path still uses on_idle
@@ -111,7 +119,6 @@ void CRender::Render()
     GMBase.RGraph.mapHUDNativeUi.clear();
     GMBase.RGraph.mapGraWorldLasers.clear();
     GMBase.RGraph.mapGraHudLasers.clear();
-    GMBase.RGraph.hasNativeLaser = false;
     GMBase.RGraph.hasNativeHudAttachments = false;
 	PIX_EVENT_C(CRender_Render, dx10_marker_frame);
 	dx10_annotate_frame();
@@ -144,6 +151,8 @@ void CRender::Render()
 		m_bFirstFrameAfterReset = false;
 		return;
 	}
+
+	const SvpOpticFrame optic_frame(Device.true_pip_on && scope_svp_enabled != 0);
 
 	// pip svp render-stats frame boundary, self-gates to nothing when r__svp_stats is 0
 	svp_stats::frame_begin();
@@ -494,12 +503,12 @@ void CRender::renderGBuffer(bool clearGraph)
 			if (dlss::Active()) GMBase.r_dsgraph_extract_native_lasers();
 			// pip snapshot HUD geometry centers before render_hud clears the lists, so the geomscan (in
 			// deriveScopeLens, after the clear) can auto-derive the objective distance against the optical axis
-			if (scope_svp_enabled || scope_debug >= 2)
-				svp_snapshot_hud_geom();
 			// pip latch the hud poses this draw uses, logic rewrites the matrices mid render and the
 			// scope draws later in the frame must match the housing
 			if (Device.true_pip_on)
 				GMBase.svp_latch_hud_poses();
+			if (scope_svp_enabled || scope_debug >= 2)
+				svp_snapshot_hud_geom();
 			// keep the weapon list when an SVP pass follows, the scope image drains it second
 			GMBase.r_dsgraph_render_hud(clearGraph);
 
@@ -540,7 +549,7 @@ void CRender::renderGBuffer(bool clearGraph)
 			auto& vp = Device.m_SecondViewport;
 			// the weapon drains through the same entrance-pupil camera as the world, the near
 			// plane hides everything behind the front lens
-			if (scope_svp_enabled >= 2 && vp.eyepiece.radius > EPS)
+			if (scope_svp_enabled >= 2 && vp.eyepiece.radius > EPS && !thermal_display_under_nvg())
 			{
 				RCache.set_xform_view(Device.matrices[1].mView);
 				RCache.set_xform_project(Device.matrices[1].mProject);
@@ -561,7 +570,15 @@ void CRender::renderGBuffer(bool clearGraph)
 			// keep the grass visible set on the main drain when the SVP pass draws it second
 			extern bool g_svp_defer_detail_clear;
 			g_svp_defer_detail_clear = (!svp_pass && !clearGraph && !ps_r__svp_skip_grass);
+			if (svp_pass)
+			{
+				Fmatrix scope_transform;
+				scope_transform.mul(Device.matrices[1].mProject, Device.matrices[1].mView);
+				Details->svp_Begin(scope_transform);
+			}
 			Details->Render(static_graph != &GMBase ? &scope_frustum : nullptr, scope_ssa_scale);
+			if (svp_pass)
+				Details->svp_End();
 			g_svp_defer_detail_clear = false;
 		}
 		Target->phase_scene_end();
@@ -718,7 +735,7 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 			svp_full.mul(Device.matrices[1].mProject, Device.matrices[1].mView);
 			CDSGraphManager::svp_cull_begin(svp_full, true);
 		}
-		GMBase.r_dsgraph_render_emissive(false);
+		GMBase.r_dsgraph_render_emissive(false, false, !thermal_display_under_nvg());
 		// the cone must not leak into the main emissive drain below
 		CDSGraphManager::svp_cull_end();
 		TargetMain->SetActive();
@@ -798,7 +815,7 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 		// pip a hybrid magnifier draws the holo dot as a collimated proxy into the captured svp image
 		// so it magnifies and tracks, success gates the 1x main-view overlay suppression
 		Device.m_SecondViewport.svp_reflex_proxy_ok = false;
-		if (ps_r__svp_reflex_capture
+		if (ps_r__svp_reflex_capture && ReadSvpOptics().CanCaptureReflex()
 			&& !GMBase.RGraph.mapReflexHUDSorted.empty()
 			&& !GMBase.RGraph.mapScopeHUDSorted.empty())
 		{
@@ -854,9 +871,9 @@ void CRender::render_forward()
 		GMBase.r_dsgraph_render_sorted(false); // strict-sorted geoms
 		g_pGamePersistent->Environment().RenderLast(); // rain/thunder-bolts
 
-		// Defer item/attachment UI only when wearable screen glass was captured
-		// for this view. Other users keep their original UI timing and pass count.
-		if (g_hud)
+		// The sensor image does not include shared first-person attachments.
+		const bool thermal_sensor = Device.m_SecondViewport.m_render_pass_is_svp && thermal_display_under_nvg();
+		if (g_hud && !thermal_sensor)
 		{
 			PROF_EVENT("render_hud");
 			if (!GMBase.RGraph.hasNativeHudAttachments && g_hud->RenderActiveItemUIQuery())
@@ -865,7 +882,8 @@ void CRender::render_forward()
 				GMBase.r_dsgraph_render_cam_ui();
 		}
 
-		GMBase.r_dsgraph_render_sorted_hud();
+		if (!thermal_sensor)
+			GMBase.r_dsgraph_render_sorted_hud();
 	}
 
 	RImplementation.o.distortion = FALSE; // disable distorion

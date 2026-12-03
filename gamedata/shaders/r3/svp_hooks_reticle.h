@@ -10,8 +10,8 @@ bool svp_reticle_kill_chroma()
 	return shader_scope_params.w < -1.5 && svp_control.y > 0.5 && IMAGE_TYPE != IT_THERMAL && IMAGE_TYPE != IT_THERMAL_COLOR;
 }
 
-// ACOG fiber brightness source, sun visibility (fiber gathers sunlight) or scene luminance
-float svp_reticle_acog_fiber(float lum)
+// Reticle daylight brightness source, sun visibility (fiber gathers sunlight) or scene luminance
+float svp_reticle_daylight(float lum)
 {
 	return (shader_scope_params.w < -1.5 && svp_glass.z > 0.5)
 		? saturate(dot(L_hemi_color.rgb, float3(0.299, 0.587, 0.114)) * 3.0)

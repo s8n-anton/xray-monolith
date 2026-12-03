@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "../xrRender/svp_constants.h"
 #include "../../xrEngine/igame_persistent.h"
 #include "../xrRender/FBasicVisual.h"
 #include "../../xrEngine/customhud.h"
@@ -12,6 +13,7 @@
 #include "../../xrEngine/xr_ioconsole.h"         // pip Console registry for the [SVP-CFG] fingerprint
 #include "../../xrEngine/xr_ioc_cmd.h"           // pip IConsole_Command Name/Status/TStatus
 #include "svp_camera.h"
+#include "svp_target.h"
 
 // pip scope_debug >= 2 world overlay, eyepiece (blue) objective (yellow) camera (white)
 // via DRender->add_lines, flushed by the stock debug render
@@ -132,13 +134,12 @@ void debug_scope(Fmatrix scope_camera, float vfov, float aspect)
 			{
 				s_cam_ms = Device.dwTimeGlobal;
 				Fvector ec; ec.sub(scope_camera.c, p.eyepiece.m_W.c);
-				extern Fvector4 ps_s3ds_param_3;
 				extern int ps_r__svp_hud_full;
 				PipMsg("[SVP-CAM] pos=(%.2f,%.2f,%.2f) fwd=(%.2f,%.2f,%.2f) vfov=%.2fdeg cam2eye=%.1fcm tube=%.1fcm frontplane=%.1fcm it=%.0f full=%d",
 					scope_camera.c.x, scope_camera.c.y, scope_camera.c.z,
 					scope_camera.k.x, scope_camera.k.y, scope_camera.k.z,
 					rad2deg(vfov), ec.magnitude() * 100.f, tube * 100.f, front * 100.f,
-					ps_s3ds_param_3.x, ps_r__svp_hud_full);
+					ReadSvpOptics().param3.x, ps_r__svp_hud_full);
 			}
 		}
 	}
@@ -302,8 +303,59 @@ void ballistics_debug_overlay()
 
 // pip build the SVP camera (fills Device.matrices[1]) from the captured lens + the weapon
 // zoom factor, called after the lens derives so TargetSVP->SetActive reads it ready
+// Fit the optical near plane to the HUD poses that will draw into this frame's scope.
+// A conservative view-space box can only bring the plane closer.
+static float svp_fit_near_plane(const Fmatrix& view, float vfov, float height_over_width, float cap)
+{
+	auto& graph = RImplementation.GMBase;
+	const float floor = _min(cap, float(R_VIEWPORT_NEAR));
+	if (graph.m_svp_pose.frame != Device.dwFrame)
+		return floor;
+
+	const float tan_y = tanf(vfov * 0.5f);
+	const float tan_x = tan_y / height_over_width;
+	float near_plane = cap;
+	for (auto& item : graph.RGraph.mapHUD)
+	{
+		if (!item.pVisual || !item.pMatrix)
+			continue;
+		const Fbox& bounds = item.pVisual->vis.box;
+		if (!bounds.is_valid())
+			return floor;
+
+		Fmatrix to_view;
+		to_view.mul_43(view, *graph.svp_pose_of(item.pMatrix));
+		if (!_valid(to_view))
+			return floor;
+		Fvector center, half;
+		bounds.getcenter(center);
+		bounds.getsize(half);
+		half.mul(0.5f);
+		to_view.transform_tiny(center);
+		Fvector extent;
+		extent.set(
+			_abs(to_view.i.x) * half.x + _abs(to_view.j.x) * half.y + _abs(to_view.k.x) * half.z,
+			_abs(to_view.i.y) * half.x + _abs(to_view.j.y) * half.y + _abs(to_view.k.y) * half.z,
+			_abs(to_view.i.z) * half.x + _abs(to_view.j.z) * half.y + _abs(to_view.k.z) * half.z);
+		const float back = center.z + extent.z;
+		if (back <= 0.f || _abs(center.x) - extent.x > back * tan_x ||
+			_abs(center.y) - extent.y > back * tan_y)
+			continue;
+
+		// The leaf bounds of skinned visuals can be in bind pose.
+		if (fast_dynamic_cast<CSkeletonX*>(item.pVisual))
+			return floor;
+		const float front = center.z - extent.z;
+		near_plane = _min(near_plane, _max(floor, front * 0.5f));
+		if (near_plane <= floor)
+			return floor;
+	}
+	return near_plane;
+}
+
 void svpCamera()
 {
+	const auto optic = ReadSvpOptics();
 	// the published zoom is raise transient free, unset falls back to the shader constant
 	const float zoom_src = (Device.m_SecondViewport.svp_zoom_pub > 1.f)
 		? Device.m_SecondViewport.svp_zoom_pub
@@ -345,11 +397,10 @@ void svpCamera()
 	// flat screen optic (binocular), the panel is a see-through window so the svp fov is the
 	// panel's angular subtense at the weapon zoom, magnification then tracks the stock look
 	extern int ps_r__svp_flat_window;
-	extern Fvector4 ps_s3ds_param_3;
 	const bool sensor_view = Device.m_SecondViewport.electronic_sensor_active;
-    const int panel_type = int(ps_s3ds_param_3.y);
-    const bool digital_screen = ps_s3ds_param_3.x >= 0.5f && (panel_type == 6 || panel_type == 8);
-    const bool electronic_panel = ps_r__svp_electronic_live && digital_screen;
+    const int panel_type = int(optic.param3.y);
+    const bool digital_screen = optic.param3.x >= 0.5f && (panel_type == 6 || panel_type == 8);
+    const bool electronic_panel = digital_screen && (ps_r__svp_electronic_live || sensor_view);
     float panel_fraction = params.svp_disc_px / float(Device.dwHeight);
     // One reference per optic: moving the screen toward the eye must not change the sensor FOV.
     static float electronic_fraction = 0.f;
@@ -362,7 +413,7 @@ void svpCamera()
         const float candidate = _max(0.01f, _min(analytic_ok ? ndc_height * 0.5f : panel_fraction, 1.5f));
         const float aim = g_pGamePersistent->m_pGShaderConstants->hud_params.x;
         if (electronic_fraction <= 0.f && params.electronic_sensor_reference_ready &&
-            ((sensor_view && aim <= 0.001f) || aim > 0.999f))
+            (sensor_view ? aim <= 0.001f : aim > 0.999f))
             electronic_fraction = candidate;
         panel_fraction = electronic_fraction > 0.f ? electronic_fraction : candidate;
     }
@@ -467,7 +518,7 @@ void svpCamera()
 				mm.mProjectHud.decompose_projection(hf, ha, hn, hff);
 				PipMsg("[SVP-RATIO] meas %.3f analytic %.3f final %.3f flat %d p3y %.1f measH %.3f ndcH %.3f depth %.1fcm r %.2fcm aim %.2f alt %d ok %d hfov %.1f",
 					2.f / meas_h, ratio_analytic, ratio_magnification, (int)flat_window,
-					ps_s3ds_param_3.y, meas_h, ndc_height,
+					optic.param3.y, meas_h, ndc_height,
 					lens_depth * 100.f, params.svp_lens_r * 100.f,
 					g_pGamePersistent->m_pGShaderConstants->hud_params.x,
 					(int)Device.m_SecondViewport.svp_alt_sight, (int)analytic_ok,
@@ -523,6 +574,7 @@ void svpCamera()
 	}
 
 	auto near_plane = fNearPlane;
+	bool objective_camera = false;
 	auto m_W_svpcam = params.eyepiece.m_W; // svpscope 1 places the camera on the eyepiece
 	// svpscope 2 renders the world from the entrance pupil, the eye slid up the optical
 	// axis to the measured front plane
@@ -544,6 +596,7 @@ void svpCamera()
 		const float front_use = s_front_latched ? s_front_hold : g_svp_hud_front_m;
 		if (front_use > EPS)
 		{
+			objective_camera = true;
 			// the entrance pupil sits ON the axis, no eye lateral residue in the formed image
 			// (eye movement belongs to the exit-pupil crescent, not the camera)
 			Fvector ax; ax.set(params.eyepiece.m_W.k); ax.normalize();
@@ -557,11 +610,6 @@ void svpCamera()
 				m_W_svpcam.c.mad(ri, off.x * params.eyepiece.radius);
 				m_W_svpcam.c.mad(up, off.y * params.eyepiece.radius);
 			}
-			// mode 2 pushes the scope near clip to the pupil front plane so behind-pupil barrel
-			// falls behind it, world geometry sits far past this
-			extern int ps_r__svp_near_pupil;
-			if (ps_r__svp_near_pupil && front_use > near_plane)
-				near_plane = front_use;
 		}
 		extern int ps_r__svp_cop_diag;
 		static u32 s_frontcam_ms = 0;
@@ -623,12 +671,34 @@ void svpCamera()
 
 	// aspect = height/width (engine convention, matches SetActive's fASPECT); square == 1
 	// derived from the same policy that sizes the target this frame, not the pre-frame target shape
-	extern void svp_target_wh(u32&, u32&);
 	u32 tw, th;
 	svp_target_wh(tw, th);
 	float aspect = (float)th / (float)tw;
 	// a non-square SVP keeps the horizontal window subtense at vFov, the vertical follows the aspect
-	float vfov_use = (aspect < 0.999f) ? (2.f * atanf(aspect * tanf(vFov * 0.5f))) : vFov;
+	const float focal_scale = (aspect < 0.999f ? aspect : 1.f) * svp_capture_scale();
+	const float vfov_use = focal_scale == 1.f ? vFov : 2.f * atanf(focal_scale * tanf(vFov * 0.5f));
+
+	Fmatrix svp_view;
+	// A transient lens pose can be singular while the magnifier is switching.
+	if (!_valid(m_W_svpcam) || !svp_view.invert_b(m_W_svpcam) || !_valid(svp_view))
+	{
+		m_W_svpcam = eyeW0;
+		svp_view = mm.mView;
+		objective_camera = false;
+	}
+	extern int ps_r__svp_auto_near;
+	if (ps_r__svp_auto_near && objective_camera && Device.true_pip_on &&
+		!sensor_view && optic.param3.x < 0.5f && !params.svp_alt_sight && aspect > EPS && vfov_use > EPS && vfov_use < PI)
+	{
+		near_plane = svp_fit_near_plane(svp_view, vfov_use, aspect, fNearPlane);
+		extern int ps_r__svp_cop_diag;
+		static u32 next_diag = 0;
+		if (ps_r__svp_cop_diag && Device.dwTimeGlobal >= next_diag)
+		{
+			next_diag = Device.dwTimeGlobal + 500;
+			PipMsg("[SVP-NEAR] auto=%.3fm cap=%.3fm", near_plane, fNearPlane);
+		}
+	}
 
 	float fNearPlane_hud, fFarPlane_hud;
 	Device.matrices[0].mProject.decompose_projection(_, _, fNearPlane_hud, fFarPlane_hud);
@@ -645,13 +715,6 @@ void svpCamera()
 		Device.m_SecondViewport.svp_jitter_px = jpx;
 	}
 
-	Fmatrix svp_view;
-	// A transient lens pose can be singular while the magnifier is switching.
-	if (!_valid(m_W_svpcam) || !svp_view.invert_b(m_W_svpcam) || !_valid(svp_view))
-	{
-		m_W_svpcam = eyeW0;
-		svp_view = mm.mView;
-	}
 	if (!_valid(svp_proj) || !_valid(svp_proj_hud))
 	{
 		svp_proj = mm.mProject;
@@ -662,7 +725,7 @@ void svpCamera()
 
 	// the held dbg radius keeps the lines through a culled weapon, it zeroes on unscope
 	if (scope_debug >= 2 && (params.eyepiece.radius > EPS || params.dbg_eyepiece_r > EPS))
-		debug_scope(m_W_svpcam, vFov, (float)aspect);
+		debug_scope(m_W_svpcam, vfov_use, (float)aspect);
 
 	Device.matrices[1].mView = svp_view;
 	Device.matrices[1].mProject = svp_proj;
@@ -1003,9 +1066,8 @@ void ffp_sfp()
 	float t1 = 0.2f, t2 = 0.8f;
 	{
 		extern int ps_r__svp_focal_derive;
-		extern Fvector4 ps_s3ds_param_1;
 		const float L = p_d.magnitude();
-		const float fe = ps_s3ds_param_1.y * 0.01f;
+		const float fe = ReadSvpOptics().param1.y * 0.01f;
 		if (ps_r__svp_focal_derive && L > EPS && fe > 0.01f)
 		{
 			t1 = clampr(fe / L, 0.05f, 0.45f);
@@ -1025,7 +1087,7 @@ static xr_vector<Fvector4> g_pip_hud_geom; // pip diag: snapshot of HUD geometry
 void svp_snapshot_hud_geom()
 {
 	g_pip_hud_geom.clear();
-	auto snap = [](auto& lst) { for (auto& H : lst) { if (!H.pVisual || !H.pMatrix) continue; auto& VV = H.pVisual->getVisData(); Fvector w; H.pMatrix->transform_tiny(w, VV.sphere.P); Fvector4 e; e.set(w.x, w.y, w.z, VV.sphere.R); g_pip_hud_geom.push_back(e); } };
+	auto snap = [](auto& lst) { for (auto& H : lst) { if (!H.pVisual || !H.pMatrix) continue; auto& VV = H.pVisual->getVisData(); Fvector w; RImplementation.GMBase.svp_pose_of(H.pMatrix)->transform_tiny(w, VV.sphere.P); Fvector4 e; e.set(w.x, w.y, w.z, VV.sphere.R); g_pip_hud_geom.push_back(e); } };
 	snap(RImplementation.GMBase.RGraph.mapHUDSorted.Sorted);
 	snap(RImplementation.GMBase.RGraph.mapHUD);
 }
@@ -1062,16 +1124,14 @@ static u32 svp_epoch_update(const void* lens_visual, float lens_radius)
 // and one eps gate feed every consumer, authored_optics folds into the offset, mm from spec then w
 static void svp_optics_resolve(CSecondVPParams* p, float er)
 {
-	extern int ps_r__svp_authored_optics;
-	extern Fvector4 scope_objective_lens_offset;
-	extern float ps_s3ds_objective_mm;
+	const auto optic = ReadSvpOptics();
 	Fvector4 off;
-	if (ps_r__svp_authored_optics) off = scope_objective_lens_offset;
+	if (optic.authored_optics) off = optic.objective_offset;
 	else off.set(0.f, 0.f, 0.f, 0.f);
 	p->svp_opt_offset = off;
 	float mm = 0.f;
-	if (ps_s3ds_objective_mm > EPS)
-		mm = ps_s3ds_objective_mm; // spec-sheet clear aperture
+	if (optic.objective_mm > EPS)
+		mm = optic.objective_mm; // spec-sheet clear aperture
 	else if (off.w > EPS)
 		mm = 2000.f * off.w * er; // authored w radius in eyepiece radii to mm
 	p->svp_opt_obj_mm = mm;
@@ -1086,7 +1146,7 @@ static void svp_optics_resolve(CSecondVPParams* p, float er)
 			s_opt_ms = Device.dwTimeGlobal;
 			PipMsg("[SVP-OPTICS] epoch %u off %.2f,%.2f,%.2f,%.2f mm %.1f src %s", p->svp_optic_epoch,
 				off.x, off.y, off.z, off.w, mm,
-				(ps_s3ds_objective_mm > EPS) ? "spec" : ((off.w > EPS) ? "w" : "none"));
+				(optic.objective_mm > EPS) ? "spec" : ((off.w > EPS) ? "w" : "none"));
 		}
 	}
 }
@@ -1202,24 +1262,56 @@ void CRender::deriveScopeLens()
 		// double the distance and whips the fit. Hold the pose relative to the current view
 		// so a rejected lens sample cannot freeze the scope camera in world space.
 		extern int ps_r__svp_lens_reject;
-		static Fmatrix s_eyep_hold_view; static float s_eyep_holdr = 0.f, s_eyep_holdd = 0.f;
+		static Fmatrix s_eyep_hold_view;
+		static float s_eyep_holdr = 0.f;
+		static float reference_distance = 0.f;
 		static u32 s_eyep_frame = 0; static bool s_eyep_ok = false;
 		static u32 s_eyep_epoch = 0;
+		static float pending_distance = 0.f;
+		static u32 pending_since = 0;
 		// a session gap or an optic swap drops the hold so the new optic's fresh pose is taken
 		if (Device.dwFrame != s_eyep_frame + 1 || p->svp_optic_epoch != s_eyep_epoch) s_eyep_ok = false;
 		s_eyep_frame = Device.dwFrame;
 		s_eyep_epoch = p->svp_optic_epoch;
 		const float aim_x = g_pGamePersistent ? g_pGamePersistent->m_pGShaderConstants->hud_params.x : 0.f;
 		const float new_d = m_W.c.distance_to(Device.vCameraPosition);
-		if (ps_r__svp_lens_reject && s_eyep_ok && aim_x > 0.9f && new_d > s_eyep_holdd * 1.6f)
+		const u32 recoil_until = p->svp_recoil_until.load(std::memory_order_relaxed);
+		const bool recoil_active = recoil_until != 0 && s32(recoil_until - Device.dwTimeGlobal) > 0;
+		const bool filter_pose = ps_r__svp_lens_reject && s_eyep_ok && aim_x > 0.9f && !recoil_active;
+		const bool far_pose = filter_pose && new_d > reference_distance * 1.6f;
+		bool hold_pose = far_pose;
+		if (far_pose)
+		{
+			// Accept a sustained change in lens distance after fresh samples agree.
+			if (pending_distance <= EPS || _abs(new_d - pending_distance) > pending_distance * 0.1f)
+			{
+				pending_distance = new_d;
+				pending_since = Device.dwTimeGlobal;
+			}
+			constexpr u32 distance_confirm_ms = 100;
+			hold_pose = Device.dwTimeGlobal - pending_since < distance_confirm_ms;
+		}
+		if (hold_pose)
 		{
 			m_W.mul_43(Device.mInvView, s_eyep_hold_view);
 			radius = s_eyep_holdr;
 		}
 		else
 		{
+			pending_distance = 0.f;
 			s_eyep_hold_view.mul_43(Device.mView, m_W);
-			s_eyep_holdr = radius; s_eyep_holdd = new_d; s_eyep_ok = true;
+			s_eyep_holdr = radius;
+			if (filter_pose && new_d < reference_distance)
+			{
+				// Use the live pose during recoil, but keep its brief move toward the eye
+				// from lowering the outlier threshold for the returning lens.
+				constexpr float distance_release_s = 0.75f;
+				reference_distance += (new_d - reference_distance)
+					* (1.f - expf(-Device.fTimeDelta / distance_release_s));
+			}
+			else
+				reference_distance = new_d;
+			s_eyep_ok = true;
 		}
 
         Fvector to_lens; to_lens.sub(m_W.c, Device.vCameraPosition);
@@ -1260,8 +1352,7 @@ void CRender::deriveScopeLens()
 		// (mesh local x = width, y = height, z = normal)
 		{
 			extern int ps_r__svp_flat_window;
-			extern Fvector4 ps_s3ds_param_3;
-			if (ps_r__svp_flat_window && (int)ps_s3ds_param_3.y == 8)
+			if (ps_r__svp_flat_window && ReadSvpOptics().IsFlatScreen())
 			{
 				Fvector we, he;
 				m_W.transform_tiny(we, Fvector().set(bsz.x * 0.5f, 0.f, 0.f));

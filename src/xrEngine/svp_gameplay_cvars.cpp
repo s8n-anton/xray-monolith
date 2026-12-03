@@ -2,6 +2,31 @@
 #include "svp_gameplay_cvars.h"
 #include "xr_ioconsole.h"
 #include "xr_ioc_cmd.h"
+#include "svp_optic_profile.h"
+#include <mutex>
+
+namespace
+{
+    std::mutex profile_mutex;
+    SvpOpticProfile active_profile;
+    u32 profile_frame = u32(-2);
+}
+
+void PublishSvpOpticProfile(const SvpOpticProfile& profile, u32 frame)
+{
+    const std::lock_guard<std::mutex> lock(profile_mutex);
+    active_profile = profile;
+    profile_frame = frame;
+}
+
+bool ReadSvpOpticProfile(SvpOpticProfile& profile, u32 frame)
+{
+    const std::lock_guard<std::mutex> lock(profile_mutex);
+    if (frame - profile_frame > 1)
+        return false;
+    profile = active_profile;
+    return true;
+}
 
 float g_zoom_smooth = 12.f; // pip dynamic-scope zoom smoothing rate (lerp per second), 0 = instant stepped feel
 float g_zoom_analog = 0.f; // pip dynamic-scope analog zoom, 0 = discrete config steps, >0 = fine steps across the range

@@ -23,9 +23,132 @@
 shared_str s_bones_array_const;
 shared_str s_bones_array_prev_const;
 
+#if defined(USE_DX11) && RENDER == R_R4
+namespace
+{
+	struct HudBoneSnapshot
+	{
+		CKinematics* owner = nullptr;
+		xr_vector<CBoneInstance> bones;
+		xr_vector<Fvector4> rows;
+		u64 visible = 0;
+	};
+
+	xr_vector<HudBoneSnapshot> hud_snapshots;
+	u32 hud_snapshot_count = 0;
+	u32 hud_snapshot_frame = u32(-1);
+	bool draw_hud_snapshot = false;
+
+	HudBoneSnapshot* find_hud_snapshot(const CKinematics* owner)
+	{
+		if (!owner || hud_snapshot_frame != Device.dwFrame)
+			return nullptr;
+		for (u32 i = 0; i < hud_snapshot_count; ++i)
+			if (hud_snapshots[i].owner == owner)
+				return &hud_snapshots[i];
+		return nullptr;
+	}
+}
+
+void svp_begin_hud_bones()
+{
+	hud_snapshot_frame = Device.dwFrame;
+	hud_snapshot_count = 0;
+}
+
+SvpHudBoneDraw::SvpHudBoneDraw(bool enabled) : previous(draw_hud_snapshot)
+{
+	draw_hud_snapshot = enabled;
+}
+
+SvpHudBoneDraw::~SvpHudBoneDraw()
+{
+	draw_hud_snapshot = previous;
+}
+#endif
+
+bool CSkeletonX::SVP_CaptureHudBones()
+{
+#if defined(USE_DX11) && RENDER == R_R4
+	if (!Parent || !Parent->bone_instances || hud_snapshot_frame != Device.dwFrame)
+		return false;
+	if (find_hud_snapshot(Parent))
+		return true;
+	xrCriticalSectionGuard guard(&Parent->UCalc_Mutex);
+	if (hud_snapshot_count == hud_snapshots.size())
+		hud_snapshots.emplace_back();
+	auto& snapshot = hud_snapshots[hud_snapshot_count++];
+	snapshot.owner = Parent;
+	const u32 count = Parent->LL_BoneCount();
+	snapshot.bones.assign(Parent->bone_instances, Parent->bone_instances + count);
+	snapshot.rows.clear();
+	if (const auto* rows = Parent->RenderPalette(count, false))
+		snapshot.rows.assign(rows, rows + count * 3);
+	snapshot.visible = Parent->LL_GetBonesVisible();
+	return true;
+#else
+	return false;
+#endif
+}
+
+bool CSkeletonX::SVP_HasHudBones() const
+{
+#if defined(USE_DX11) && RENDER == R_R4
+	const auto* snapshot = find_hud_snapshot(Parent);
+	return snapshot && snapshot->bones.size() == Parent->LL_BoneCount();
+#else
+	return false;
+#endif
+}
+
 //////////////////////////////////////////////////////////////////////
 // Body Part
 //////////////////////////////////////////////////////////////////////
+// pip object-space render (skinning) matrix of the lens bone, the SVP eyepiece uses it so a skinned
+// scope lens follows its bone through ADS and sway instead of the kinematics root
+bool CSkeletonX::SVP_LensBoneXform(Fmatrix& out)
+{
+	if (!Parent)
+		return false;
+	u16 bone;
+	if (RenderMode == RM_SINGLE)
+		bone = (u16)RMS_boneid;
+	else if (BonesUsed.size())
+		bone = BonesUsed[0];
+	else
+		return false;
+	#if defined(USE_DX11) && RENDER == R_R4
+	if (auto* snapshot = find_hud_snapshot(Parent); snapshot && bone < snapshot->bones.size())
+	{
+		out = snapshot->bones[bone].mRenderTransform;
+		return true;
+	}
+#endif
+	xrCriticalSectionGuard guard(&Parent->UCalc_Mutex);
+	out = Parent->LL_GetBoneInstance(bone).mRenderTransform;
+	return true;
+}
+
+// pip lens bone visibility, hidden markswitch lens meshes must not win the eyepiece pick
+bool CSkeletonX::SVP_LensBoneVisible()
+{
+	if (!Parent)
+		return true;
+	u16 bone;
+	if (RenderMode == RM_SINGLE)
+		bone = (u16)RMS_boneid;
+	else if (BonesUsed.size())
+		bone = BonesUsed[0];
+	else
+		return true;
+	#if defined(USE_DX11) && RENDER == R_R4
+	if (auto* snapshot = find_hud_snapshot(Parent); snapshot && bone < 64)
+		return (snapshot->visible & (u64(1) << bone)) != 0;
+#endif
+	xrCriticalSectionGuard guard(&Parent->UCalc_Mutex);
+	return !!Parent->LL_GetBoneVisible(bone);
+}
+
 void CSkeletonX::AfterLoad(CKinematics* parent, u16 child_idx)
 {
 	SetParent(parent);
@@ -61,6 +184,12 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 	xrCriticalSectionGuard guard(&Parent->UCalc_Mutex);
 	PROF_EVENT("CSkeletonX::_Render");
 	Fmatrix p_WV, p_WVP;
+	CBoneInstance* bones = Parent->bone_instances;
+#if defined(USE_DX11) && RENDER == R_R4
+	auto* snapshot = draw_hud_snapshot ? find_hud_snapshot(Parent) : nullptr;
+	if (snapshot && snapshot->bones.size() == Parent->LL_BoneCount())
+		bones = snapshot->bones.data();
+#endif
 
 #ifdef USE_DX11 //
 	if (RImplementation.o.ssfx_motionvectors)
@@ -80,7 +209,7 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 			{
 				CBoneInstance& Bone = Parent->LL_GetBoneInstance(b);
 				Bone.mRenderTransform_prev[svp].set(Bone.mRenderTransform_temp[svp]);
-				Bone.mRenderTransform_temp[svp].set(Bone.mRenderTransform);
+				Bone.mRenderTransform_temp[svp].set(bones[b].mRenderTransform);
 			}
 		}
 
@@ -108,14 +237,14 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 	switch (RenderMode)
 	{
 	case RM_SKINNING_SOFT:
-		_Render_soft(hGeom, vCount, iOffset, pCount);
+		_Render_soft(hGeom, vCount, iOffset, pCount, bones);
 		RCache.stat.r.s_dynamic_sw.add(vCount);
 		break;
 	case RM_SINGLE:
 		{
 			PROF_EVENT("RM_SINGLE");
 			Fmatrix W;
-			W.mul_43(RCache.xforms.m_w, Parent->LL_GetTransform_R(u16(RMS_boneid)));
+			W.mul_43(RCache.xforms.m_w, bones[u16(RMS_boneid)].mRenderTransform);
 			RCache.set_xform_world(W);
 			//
 			RCache.set_Geometry(hGeom);
@@ -137,7 +266,9 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 				PROF_EVENT("SEND_MATRICES");
 				u32 count = RMS_bonecount;
 #if defined(USE_DX11) && RENDER == R_R4
-                const Fvector4* current_rows = Parent->RenderPalette(count, false);
+                const Fvector4* current_rows = bones == Parent->bone_instances
+                    ? Parent->RenderPalette(count, false)
+                    : (snapshot->rows.size() >= count * 3 ? snapshot->rows.data() : nullptr);
                 const bool previous_needed = RImplementation.phase == RImplementation.PHASE_NORMAL && RImplementation.o.ssfx_motionvectors;
                 const Fvector4* previous_rows = previous_needed ? Parent->RenderPalette(count, true) : nullptr;
                 if (current_rows && (!previous_needed || previous_rows))
@@ -157,7 +288,7 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 #endif
                 for (u32 mid = 0; mid < count; mid++)
 				{
-					Fmatrix& M = Parent->LL_GetTransform_R(u16(mid));
+					const Fmatrix& M = bones[mid].mRenderTransform;
 					u32 id = mid * 3;
 					RCache.set_ca(&*array, id + 0, M._11, M._21, M._31, M._41);
 					RCache.set_ca(&*array, id + 1, M._12, M._22, M._32, M._42);
@@ -195,17 +326,17 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 	}
 }
 
-void CSkeletonX::_Render_soft(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
+void CSkeletonX::_Render_soft(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount, CBoneInstance* bones)
 {
 	PROF_EVENT("CSkeletonX::_Render_soft");
 	u32 vOffset = cache_vOffset;
 
 	_VertexStream& _VS = RCache.Vertex;
-	if (cache_DiscardID != _VS.DiscardID() || vCount != cache_vCount)
+	if (bones != Parent->bone_instances || cache_DiscardID != _VS.DiscardID() || vCount != cache_vCount)
 	{
 		vertRender* Dest = (vertRender*)_VS.Lock(vCount, hGeom->vb_stride, vOffset);
 		cache_DiscardID = _VS.DiscardID();
-		cache_vCount = vCount;
+		cache_vCount = bones == Parent->bone_instances ? vCount : 0;
 		cache_vOffset = vOffset;
 
 		RDEVICE.Statistic->RenderDUMP_SKIN.Begin();
@@ -215,7 +346,7 @@ void CSkeletonX::_Render_soft(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCou
 				Dest, // dest
 				*Vertices1W, // source
 				vCount, // count
-				Parent->bone_instances // bones
+				bones // bones
 			);
 		}
 		else if (*Vertices2W)
@@ -224,7 +355,7 @@ void CSkeletonX::_Render_soft(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCou
 				Dest, // dest
 				*Vertices2W, // source
 				vCount, // count
-				Parent->bone_instances // bones
+				bones // bones
 			);
 		}
 		else if (*Vertices3W)
@@ -233,7 +364,7 @@ void CSkeletonX::_Render_soft(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCou
 				Dest, // dest
 				*Vertices3W, // source
 				vCount, // count
-				Parent->bone_instances // bones
+				bones // bones
 			);
 		}
 		else if (*Vertices4W)
@@ -242,7 +373,7 @@ void CSkeletonX::_Render_soft(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCou
 				Dest, // dest
 				*Vertices4W, // source
 				vCount, // count
-				Parent->bone_instances // bones
+				bones // bones
 			);
 		}
 		else

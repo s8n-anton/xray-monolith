@@ -10,6 +10,10 @@
 #include "particlegroup.h"
 #include "FTreeVisual.h"
 
+#if defined(USE_DX11) && RENDER == R_R4
+#include "../xrRenderPC_R4/Dlss/DlssIntegration.h"
+#endif
+
 using namespace R_dsgraph;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -112,16 +116,33 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 	VERIFY(pVisual->shader._get());
 
 #if defined(USE_DX11) && RENDER == R_R4
-	// Pizza and 3DSS BaS tag the auxiliary glass as a legacy distortion material.
-	// During magnified ADS it must stay out of both the HUD and distortion queues.
-	if (Device.true_pip_on && Device.m_SecondViewport.IsScopeRenderActive() && i_mask[CDSGraphManager::fl_hud])
+	// The native HUD pass depth-tests auxiliary glass against the ocular.
+	// Keep the legacy distortion material out of the magnified capture.
+	const auto& viewport = Device.m_SecondViewport;
+	const bool mainView = !viewport.m_render_pass_is_svp;
+	const bool suppressReflexGlass = Device.true_pip_on && viewport.IsScopeRenderActive() &&
+		!(mainView && dlss::Active());
+	const bool captureHeatGlass = ps_r2_heatvision > 0 && mainView;
+	if ((suppressReflexGlass || captureHeatGlass) && i_mask[CDSGraphManager::fl_hud])
 	{
 		const auto* normal = pVisual->shader->E[0]._get();
 		if (normal && !normal->passes.empty() && normal->passes[0] && normal->passes[0]->ps)
 		{
 			const char* pixelShader = normal->passes[0]->ps->cName.c_str();
 			if (pixelShader && !strncmp(pixelShader, "models_reflex_lens", sizeof("models_reflex_lens") - 1))
-				return;
+			{
+				if (captureHeatGlass)
+				{
+					auto& lenses = RGraph.mapHeatReflexLenses;
+					const bool captured = std::any_of(lenses.begin(), lenses.end(), [&](const auto& node) {
+						return node.pVisual == pVisual && node.pMatrix == xform;
+					});
+					if (!captured)
+						lenses.emplace_back(distSQ, SSA, val_pObject, pVisual, xform, pVisual->shader->E[0]._get(), true);
+				}
+				if (suppressReflexGlass)
+					return;
+			}
 		}
 	}
 #endif

@@ -42,9 +42,11 @@ CDetailManager::Slot* CDetailManager::cache_Query(int r_x, int r_z)
 void CDetailManager::cache_Task(int gx, int gz, Slot* D)
 {
 #if RENDER == R_R4
-    ReleaseRenderCache(*D);
-    for (auto& part : D->G) for (auto& items : part.r_items) items.clear_not_free();
+    for (auto& part : D->G)
+        for (auto& items : part.r_items)
+            items.clear_not_free();
     D->frame = 0;
+    D->hidden = false;
 #endif
 	int sx = cg2w_X(gx);
 	int sz = cg2w_Z(gz);
@@ -71,6 +73,11 @@ void CDetailManager::cache_Task(int gx, int gz, Slot* D)
 		for (u32 clr = 0; clr < D->G[i].items.size(); clr++)
 			poolSI.destroy(D->G[i].items[clr]);
 		D->G[i].items.clear();
+	}
+	if (!m_rows.empty())
+	{
+		m_rows[D - cache_pool].ready = 0;
+		m_rows[D - cache_pool].pack = 0;
 	}
 
 	if (old_type != stPending)

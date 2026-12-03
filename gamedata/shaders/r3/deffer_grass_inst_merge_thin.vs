@@ -1,0 +1,4 @@
+#define	DT_INST
+#define	DT_MERGE
+#define	DT_THIN
+#include "gra_inst_deffer_grass.h"

@@ -23,6 +23,12 @@
 #include "common.h"
 
 float gra_nvg_dlss_palette;
+float gra_nvg_has_laser_buffer;
+Texture2D s_nvg_laser;
+Texture2D s_nvg_scope_mark;
+float gra_nvg_has_scope_mark;
+Texture2D<float4> gra_thermal_screen;
+float gra_thermal_ready;
 
 float3 bokeh_pass_3 (float image, float2 tc)
 {
@@ -53,6 +59,12 @@ float4 main(p_screen I) : SV_Target
 	// STEP 0 - MAIN FUNCTION
 	///////////////////////////////////////////////////////
 	float3 half_res_blur = s_blur_2.Sample(smp_rtlinear, I.tc0).rgb;
+	float3 near_image = half_res_blur;
+	if (gra_thermal_ready > 0.5f)
+	{
+		float coverage = gra_thermal_screen.SampleLevel(smp_rtlinear, I.tc0, 0).a;
+		near_image = lerp(half_res_blur, image, coverage);
+	}
 	
 	float lua_param_nvg_num_tubes = frac(shader_param_8.x) * 10.0f;  
 	if (compute_lens_mask(corrected_texturecoords, lua_param_nvg_num_tubes) == 1) // see if we're inside the lens mask
@@ -74,7 +86,7 @@ float4 main(p_screen I) : SV_Target
 			//image.r = lerp(half_res_blur.r,image.r,0.6f);
 			image = pow(image,0.85);
 
-				image = lerp(image,half_res_blur,clamp(1-smoothstep(0,15,depth),0.2,1)); // NEAR BLUR
+				image = lerp(image,near_image,clamp(1-smoothstep(0,15,depth),0.2,1)); // NEAR BLUR
 				
 			if (depth < 1000)
 			{
@@ -100,7 +112,15 @@ float4 main(p_screen I) : SV_Target
 	//		image *= 3;
 				
 			// APPLY CRT EFFECT
-			image = lerp(image,make_crt_ified(half_res_blur, I.tc0),gen_3_crt_effect_factor); // Adds a CRT effect that I think looks better than draw_scanlines
+			image = lerp(image,make_crt_ified(near_image, I.tc0),gen_3_crt_effect_factor); // Adds a CRT effect that I think looks better than draw_scanlines
+
+			// Add emissive dots and marks locally, after the CRT mixes in scene blur.
+			if (gra_nvg_has_laser_buffer > 0.5f)
+			{
+				float3 laser = s_nvg_laser.SampleLevel(smp_rtlinear, I.tc0, 0).rgb;
+				image.r += 2.0f * max(laser.r, max(laser.g, laser.b));
+			}
+
 				
 			// APPLY NOISE
 			float lua_param_nvg_gain_current = floor(shader_param_8.y) / 10.0f;
@@ -111,12 +131,16 @@ float4 main(p_screen I) : SV_Target
 			{ image.r = 1.0f; }
 			
 			
+			if (gra_nvg_has_scope_mark > 0.5f)
+			{
+				float3 mark = s_nvg_scope_mark.SampleLevel(smp_rtlinear, I.tc0, 0).rgb;
+				image.r = max(image.r, max(mark.r, max(mark.g, mark.b)));
+			}
 			// APPLY IMAGE COLOR CORRECTION AND MAKE BRIGHT SPOTS WHITE
 			image.rgb = saturate(image.r) * gen_3_saturation_color;
-			if	(image.g >= 0.95)
-			{
-				image.rgb = pow(image.ggg,2);
-			}
+			const float whiteMix = gra_nvg_dlss_palette > 0.5f
+                ? smoothstep(0.925f, 0.95f, image.g) : step(0.95f, image.g);
+            image.rgb = lerp(image.rgb, image.ggg * image.ggg, whiteMix);
 			
 			// Match the non-DLSS phosphor tint while preserving neutral highlights.
 			float phosphorChroma = max(image.g - image.r, 0.0f);

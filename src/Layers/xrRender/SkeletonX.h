@@ -17,6 +17,17 @@ class Fvisual;
 
 struct SEnumVerticesCallback;
 
+#if defined(USE_DX11) && RENDER == R_R4
+void svp_begin_hud_bones();
+class SvpHudBoneDraw
+{
+	bool previous;
+public:
+	explicit SvpHudBoneDraw(bool enabled);
+	~SvpHudBoneDraw();
+};
+#endif
+
 class CSkeletonX
 {
 protected:
@@ -50,7 +61,7 @@ protected:
 	};
 
 	void _Copy(CSkeletonX* V);
-	void _Render_soft(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount);
+	void _Render_soft(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount, CBoneInstance* bones);
 	void _Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount);
 	void _Load(const char* N, IReader* data, u32& dwVertCount);
 
@@ -99,6 +110,8 @@ protected:
 	                       u16 bone_id, u32 iBase, u32 iCount) =0;
 public:
 	BOOL has_visible_bones();
+	bool SVP_CaptureHudBones();
+	bool SVP_HasHudBones() const;
 	bool SVP_LensBoneXform(Fmatrix& out); // pip lens bone object-space skinning matrix for the SVP eyepiece
 	bool SVP_LensBoneVisible(); // pip lens bone visibility for the eyepiece pick
 	bool SVP_GetLensDetection(SLensDetection& out); // pip forward the owning kinematics measured lens fit for the render-side diag

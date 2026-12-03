@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<string_table>
+  <string id="ui_mm_gra_hom_backend"><text>Алгоритм отсечения скрытых объектов</text></string>
+  <string id="ui_mm_gra_hom_backend_desc"><text>Не отрисовывает объекты, скрытые за препятствиями. Intel MOC может повысить производительность в некоторых сценах. Экспериментальный режим: при исчезновении видимых объектов выберите стандартный алгоритм.</text></string>
+  <string id="ui_mm_gra_hom_standard"><text>Стандартный</text></string>
+  <string id="ui_mm_gra_hom_moc"><text>Intel MOC (экспериментальный)</text></string>
+  <string id="ui_mm_video_advanced_hom_backend_desc"><text>Не отрисовывает объекты, скрытые за препятствиями. Intel MOC может повысить производительность в некоторых сценах. Экспериментальный режим: при исчезновении видимых объектов выберите стандартный алгоритм.</text></string>
+</string_table>

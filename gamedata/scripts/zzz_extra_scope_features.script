@@ -69,6 +69,11 @@ local function push_lens(scope_sec, weap_sec)
     return true
 end
 
+local function clear_lens()
+    exec_console_cmd("scope_objective_lens_offset 0,0,0,0")
+    exec_console_cmd("s3ds_objective_mm 0")
+end
+
 -- resolve and push for the live aim, returns true when settled (pushed, alt-cleared or unscoped)
 local function try_push()
     local item = db.actor and db.actor:active_item()
@@ -87,11 +92,8 @@ local function try_push()
     if push_lens(scope_sec, weap_sec) then
         return true
     end
-    -- genuinely no objective, an alt sight clears the stale primary value, the primary optic keeps
-    -- its last value and retries until the detection cache warms
     if weapon:GetZoomType() ~= 0 then
-        exec_console_cmd("scope_objective_lens_offset 0,0,0,0")
-        exec_console_cmd("s3ds_objective_mm 0")
+        clear_lens()
         return true
     end
     return false
@@ -106,8 +108,9 @@ local function push_offset()
     if try_push() then
         return
     end
-    -- detection cache is cold on the zoom-in frame, leave the previous value and re-resolve until it warms
-    printf("[SVP-PUSH] skip kept, retrying the live aim")
+    -- Use the renderer's geometry fallback while the current optic's detection warms up.
+    clear_lens()
+    printf("[SVP-PUSH] using geometry fallback, retrying the live aim")
     RemoveTimeEvent(RETRY_EV, "retry")
     local tries = 0
     CreateTimeEvent(RETRY_EV, "retry", RETRY_STEP_S, function()
@@ -116,7 +119,7 @@ local function push_offset()
             return true
         end
         if tries >= RETRY_MAX then
-            printf("[SVP-PUSH] unresolved after retry, kept")
+            printf("[SVP-PUSH] unresolved after retry, using geometry fallback")
             return true
         end
         ResetTimeEvent(RETRY_EV, "retry", RETRY_STEP_S)
@@ -126,8 +129,7 @@ end
 
 local function clear_offset()
     RemoveTimeEvent(RETRY_EV, "retry")
-    -- the objective/mm are read only while scoped, leave them for the next aim to re-resolve so a
-    -- zoom out never stomps a just pushed value, only the scope tonemapper returns to the default view
+    -- Keep the current objective through the zoom-out animation. The next aim resolves it again.
     exec_console_cmd("s3ds_middle_grey 0")
     exec_console_cmd("s3ds_adapt_speed 0")
 end
@@ -156,11 +158,18 @@ local function run_migrations()
 end
 
 function on_game_start()
-    if not get_console():get_string("scope_objective_lens_offset") then
+    if svp_native_profiles and svp_native_profiles() then
+        run_migrations()
+        return
+    end
+    local console = get_console()
+    local ok, bounds = pcall(function() return console:get_variable_bounds("r__svpscope") end)
+    if not ok or not bounds or bounds.max == nil or not console:get_string("scope_objective_lens_offset") then
         printf("dev/svp exes not installed - extra scope features inert")
         return
     end
     run_migrations()
+    clear_lens()
     RegisterScriptCallback("actor_on_weapon_zoom_in", push_offset)
     RegisterScriptCallback("actor_on_weapon_zoom_type_changed", push_offset)
     RegisterScriptCallback("actor_on_weapon_zoom_out", clear_offset)

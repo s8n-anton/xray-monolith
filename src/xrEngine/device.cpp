@@ -1030,6 +1030,8 @@ void CSecondVPParams::SetSVPActive(bool bState) //--#SM+#-- +SecondVP+
 {
 	if (bState && !isActive)
 		dlss_reset_next = true; // pip DLSS history reset on ADS-in (logic thread)
+	if (!bState && isActive)
+		svp_recoil_until.store(0, std::memory_order_relaxed);
 	isActive = bState;
 	if (g_pGamePersistent != NULL)
 		g_pGamePersistent->m_pGShaderConstants->m_blender_mode.z = (isActive ? 1.0f : 0.0f);

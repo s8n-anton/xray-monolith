@@ -14,6 +14,7 @@ struct svp_mags_data
 };
 
 // magnifications string wins, then the magnification/min_magnification floats, none = legacy
+LPCSTR svp_legacy_scope_section(LPCSTR sect);
 svp_mags_data svp_mags_resolve(LPCSTR sect, float zoom_multiple);
 
 #endif

@@ -1,11 +1,15 @@
 #include "stdafx.h"
 #include "Weapon.h"
+#include "WeaponMagazinedWGrenade.h"
+#include "../xrEngine/svp_optic_profile.h"
 #include "actor.h"
 #include "actoreffector.h"
 #include "../xrEngine/CameraBase.h"
 #include "../xrEngine/CameraManager.h"
 #include "level.h"
 #include "player_hud.h"
+#include "svp_mags.h"
+#include "../Layers/xrRender/svp_lens_detect.h"
 
 // pip weapon raise settled threshold, GetZRotatingFactor at or above this reads as fully aimed
 static const float SVP_SETTLED_ROT = 0.999f;
@@ -90,21 +94,121 @@ void CWeapon::ApplySvpSightAnchor(CActor* pActor, Fmatrix& trans)
 	}
 }
 
+static SvpOpticProfile LoadSvpOpticProfile(const shared_str& scope, const shared_str& weapon, LPCSTR legacy_scope)
+{
+    const auto named_profile = [](LPCSTR section) -> LPCSTR
+    {
+        if (!section || !pSettings->line_exist(section, "svp_profile"))
+            return nullptr;
+        const auto profile = pSettings->r_string(section, "svp_profile");
+        return profile && pSettings->section_exist(profile) ? profile : nullptr;
+    };
+    const LPCSTR sections[] = {
+        *scope, named_profile(*scope), *weapon, named_profile(*weapon),
+        legacy_scope, named_profile(legacy_scope)
+    };
+    const auto section_for = [&](LPCSTR key) -> LPCSTR
+    {
+        for (const auto section : sections)
+            if (section && pSettings->line_exist(section, key))
+                return section;
+        return nullptr;
+    };
+    const auto number = [&](LPCSTR key, float fallback, float lo, float hi)
+    {
+        const auto section = section_for(key);
+        const float value = section ? pSettings->r_float(section, key) : fallback;
+        return std::isfinite(value) ? std::clamp(value, lo, hi) : fallback;
+    };
+
+    SvpOpticProfile profile;
+    if (const auto section = section_for("scope_objective_lens_offset"))
+        profile.objective_offset = pSettings->r_fvector4(section, "scope_objective_lens_offset");
+    profile.objective_mm = number("s3ds_objective_mm", 0.f, 0.f, 200.f);
+    if (!section_for("s3ds_objective_mm"))
+    {
+        string_path path;
+        if (FS.exist(path, "$game_config$", "pip_objective_mm.ltx"))
+        {
+            const CInifile legacy(path, TRUE, TRUE, FALSE);
+            for (LPCSTR section : {*scope, *weapon, legacy_scope})
+                if (section && legacy.line_exist(section, "s3ds_objective_mm"))
+                {
+                    const float value = legacy.r_float(section, "s3ds_objective_mm");
+                    if (std::isfinite(value))
+                        profile.objective_mm = std::clamp(value, 0.f, 200.f);
+                    break;
+                }
+        }
+    }
+    profile.middle_grey = number("s3ds_middle_grey", 0.f, 0.f, 2.f);
+    profile.adapt_speed = number("s3ds_adapt_speed", 0.f, 0.f, 20.f);
+    profile.zero_m = number("scope_zero_m", -1.f, -1.f, 1000.f);
+    profile.reflections = number("svp_glass_reflections", profile.reflections, 0.f, 1.f);
+    profile.distortion = number("svp_glass_distortion", profile.distortion, 0.f, 1.f);
+    profile.curvature = number("svp_glass_curvature", profile.curvature, 0.25f, 4.f);
+    profile.wear = number("svp_glass_wear", profile.wear, 0.f, 1.f);
+    profile.switch_time = number("svp_switch_time", profile.switch_time, 0.f, 3.f);
+    if (const auto section = section_for("svp_reflex_in_capture"))
+        profile.reflex_in_capture = pSettings->r_bool(section, "svp_reflex_in_capture");
+    if (const auto section = section_for("svp_reticle_daylight"))
+        profile.reticle_uses_sun = !xr_strcmp(pSettings->r_string(section, "svp_reticle_daylight"), "sun");
+    return profile;
+}
+
+static float SvpZeroLimit()
+{
+    extern float g_svp_zero;
+    SvpOpticProfile profile;
+    if (ReadSvpOpticProfile(profile, Device.dwFrame) && profile.zero_m >= 0.f)
+        return profile.zero_m;
+    return g_svp_zero;
+}
+
 void CWeapon::UpdateSecondVP()
 {
 	if (!(ParentIsActor() && (m_pInventory != NULL) && (m_pInventory->ActiveItem() == this)))
 		return;
 
 	CActor* pActor = smart_cast<CActor*>(H_Parent());
+    const auto launcher = cast_weapon_magazined_w_grenade();
+    const bool grenade_mode = launcher && launcher->GetGrenadeLauncherMode();
+    const bool use_profile = scope_svp_enabled && !grenade_mode;
+    const shared_str weapon = use_profile ? cNameSect() : shared_str();
+    const shared_str scope = use_profile && ScopeAttachable() && IsScopeAttached()
+        ? GetScopeName() : shared_str();
+    static shared_str previous_scope, previous_weapon;
+    static SvpOpticProfile profile;
+    if (scope != previous_scope || weapon != previous_weapon)
+    {
+        const auto legacy = scope.size() || !weapon.size() ? nullptr : svp_legacy_scope_section(*weapon);
+        // A legacy weapon variant may override individual keys of its inherited optic.
+        profile = LoadSvpOpticProfile(scope, weapon, legacy);
+        previous_scope = scope;
+        previous_weapon = weapon;
+    }
+    auto live_profile = profile;
+    extern bool svp_detect_active(SLensDetection&);
+    SLensDetection measured;
+    if (use_profile && IsZoomed() && profile.objective_offset.z <= EPS && svp_detect_active(measured))
+    {
+        live_profile.objective_offset = measured.offset;
+        if (live_profile.objective_mm <= EPS)
+            live_profile.objective_mm = measured.mm;
+    }
+    if (scope_svp_enabled)
+        PublishSvpOpticProfile(live_profile, Device.dwFrame);
     extern Fvector4 ps_s3ds_param_3;
     extern int ps_markswitch_current;
     auto& sensor = Device.m_SecondViewport;
     const int image = int(ps_s3ds_param_3.x), panel = int(ps_s3ds_param_3.y);
     const bool screen_on = image == 1 ? ps_markswitch_current == 0 : image >= 2 && ps_markswitch_current < 2;
+    const bool live_sensor_pose = IsZoomed() ? (image >= 2 && m_zoomtype != 0) : ps_r__svp_electronic_live != 0;
+    sensor.svp_alt_sight = m_zoomtype != 0 && IsZoomed();
     sensor.electronic_sensor_frame = Device.dwFrame;
     sensor.electronic_sensor_reference_ready = GetState() == eIdle || GetState() == eFire || GetState() == eFire2;
-    sensor.electronic_sensor_requested = ps_r__svp_electronic_live && scope_svp_enabled &&
-        Device.true_pip_supported && !IsZoomed() && (panel == 6 || panel == 8) && screen_on &&
+    sensor.electronic_sensor_requested = !grenade_mode && live_sensor_pose && scope_svp_enabled &&
+        Device.true_pip_supported && (panel == int(SvpReticleType::Screen) || panel == int(SvpReticleType::FlatScreen)) && screen_on &&
         pActor->cam_Active() == pActor->cam_FirstEye() && GetState() != eHidden;
 	if (!scope_svp_enabled)
 	{
@@ -114,8 +218,8 @@ void CWeapon::UpdateSecondVP()
 	}
 
 	// pip true SVP, the scope_debug force-path still needs IsZoomed so a debug cvar can't drive it off-ADS
-	const bool svp_act = (scope_debug && IsSecondVPZoomPresent() && IsZoomed())
-		|| (m_zoomtype == 0 && pActor->cam_Active() == pActor->cam_FirstEye() && IsSecondVPZoomPresent() && IsZoomed());
+	const bool svp_act = !grenade_mode && ((scope_debug && IsSecondVPZoomPresent() && IsZoomed())
+		|| (m_zoomtype == 0 && pActor->cam_Active() == pActor->cam_FirstEye() && IsSecondVPZoomPresent() && IsZoomed()));
 	// pip activation edge diag, every flip logs every term
 	{
 		auto& vp = Device.m_SecondViewport;
@@ -136,19 +240,17 @@ void CWeapon::UpdateSecondVP()
 		* (1.f - expf(-Device.fTimeDelta / 0.7f));
 	// the lever throw holds the envelope up for the real throw time, the drain takes the tail
 	{
-		const float SVP_LEVER_THROW_S = 0.2f; // measured SpecterDR lever throw
+		const float switch_time = profile.switch_time;
 		auto& vp = Device.m_SecondViewport;
 		if (vp.svp_lever_ms)
 		{
 			const float t = (Device.dwTimeGlobal - vp.svp_lever_ms) / 1000.f;
-			if (t >= 0.f && t < SVP_LEVER_THROW_S)
-				vp.svp_shadow_gain = _max(vp.svp_shadow_gain, 1.f - t / SVP_LEVER_THROW_S);
+			if (t >= 0.f && t < switch_time)
+				vp.svp_shadow_gain = _max(vp.svp_shadow_gain, 1.f - t / switch_time);
 			else
 				vp.svp_lever_ms = 0;
 		}
 	}
-	// aimed on irons or the launcher, the scope lens still renders but its pose is not the scope's
-	Device.m_SecondViewport.svp_alt_sight = (m_zoomtype != 0 && IsZoomed());
 	// authored recoil relax time publish, the recoil settle window derives from it
 	Device.m_SecondViewport.svp_recoil_relax_s = (zoom_cam_recoil.RelaxSpeed > EPS)
 		? zoom_cam_recoil.Dispersion / zoom_cam_recoil.RelaxSpeed : 0.f;
@@ -189,7 +291,7 @@ void CWeapon::UpdateSecondVP()
 	// pip mirror the live ballistic ray + muzzle point for the [3DB] overlay, and range the zero:
 	// the shot converges where the sight line meets the aimed surface, capped at g_svp_zero
 	{
-		extern float g_svp_zero;
+		const float g_svp_zero = SvpZeroLimit();
 		auto& vp = Device.m_SecondViewport;
 		// the pick remaps through the actor's real eye under demo_record (CHudItem::Ray)
 		const SPickParam& pp = GetPick();
@@ -226,7 +328,7 @@ bool CWeapon::GetSVPCameraMatrix()
 void svp_apply_zero_and_trace(const SPickParam& pp, Fvector& fire_pos, Fvector& fire_dir)
 {
 	// pip zeroing, the shot converges onto the sight line at the ranged zero (0 disables)
-	extern float g_svp_zero;
+	const float g_svp_zero = SvpZeroLimit();
 	auto& vp = Device.m_SecondViewport;
 	if (g_svp_zero > 0.f && Device.true_pip_on && vp.IsSVPActive() && vp.svp_sight_ok)
 	{

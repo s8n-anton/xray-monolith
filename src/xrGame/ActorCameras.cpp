@@ -802,6 +802,17 @@ namespace
 		return speed * g_bodycam_classic_aim_sensitivity * dt;
 	}
 
+    float AdsAlignmentWeight(float entry_zoom, float zoom)
+    {
+        if (zoom >= 1.f)
+            return 0.f;
+        const float span = 1.f - entry_zoom;
+        if (span <= EPS_S)
+            return 0.f;
+        const float t = std::clamp((zoom - entry_zoom) / span, 0.f, 1.f);
+        return 1.f - t * t * (3.f - 2.f * t);
+    }
+
 	float AdvanceAdsFreeAimLag(float current, float wanted, float limit, float dt)
 	{
 		current = std::clamp(current, -limit, limit);
@@ -855,6 +866,8 @@ void CActor::ScaleClassicBodycamInput(const CCameraBase& camera, float& yaw, flo
 void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
 {
 	const bool was_ads = m_classic_bodycam_ads;
+    const bool was_aligning = m_classic_bodycam_ads_aligning;
+    m_classic_bodycam_ads_aligning = false;
 	m_classic_bodycam_ads = false;
 	auto* weapon = smart_cast<CWeapon*>(inventory().ActiveItem());
 	const bool free_aim = ClassicFreeAimAllowed(weapon);
@@ -862,7 +875,7 @@ void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
 	const bool aiming = free_aim && weapon && (weapon->IsZoomed() || zoom > EPS_S);
 	const bool ads_enabled = aiming && (g_bodycam_classic_ads_yaw > 0.f || g_bodycam_classic_ads_pitch > 0.f)
 		&& weapon->IsAttachedToHUD() && !weapon->ZoomTexture();
-	if ((aiming && !ads_enabled) || !g_Alive() || cam_freelook != eflDisabled || (mstate_real & mcClimb) || Device.Paused())
+	if (!g_Alive() || cam_freelook != eflDisabled || (mstate_real & mcClimb) || Device.Paused())
 	{
 		m_classic_bodycam.Reset();
 		return;
@@ -882,8 +895,24 @@ void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
 	// A zero lag limit keeps camera roll active without separating the view from the aim.
 	const float max_lag = free_aim ? deg2rad(g_bodycam_classic_max_lag) : 0.f;
 	float display_roll;
-	if (ads_enabled)
-	{
+    if (aiming && !ads_enabled && weapon->IsZoomed())
+    {
+        // Enter from the displayed pose. Lowering returns to hip follow from that same pose.
+        if (!was_aligning || !consecutive || dt <= 0.f || dt > BodycamReference::kClassicMaxFrameSeconds)
+        {
+            m_classic_bodycam_ads_entry_lag = m_classic_bodycam_lag;
+            m_classic_bodycam_ads_entry_zoom = std::clamp(zoom, 0.f, 1.f);
+            m_classic_bodycam_ads_entry_roll = float(m_classic_bodycam.State().displayRoll);
+        }
+        const float weight = AdsAlignmentWeight(m_classic_bodycam_ads_entry_zoom, zoom);
+        m_classic_bodycam_lag.set(m_classic_bodycam_ads_entry_lag.x * weight,
+            m_classic_bodycam_ads_entry_lag.y * weight);
+        m_classic_bodycam_target.set(yaw, pitch);
+        display_roll = m_classic_bodycam_ads_entry_roll * weight;
+        m_classic_bodycam_ads_aligning = true;
+    }
+    else if (ads_enabled)
+    {
 		if (!was_ads)
 			m_classic_bodycam_target.set(yaw + m_classic_bodycam_lag.x, pitch + m_classic_bodycam_lag.y);
 
@@ -906,12 +935,21 @@ void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
 	}
 	else
 	{
-		if (was_ads && consecutive)
+		if ((was_ads || was_aligning) && consecutive)
 		{
 			m_classic_bodycam_target.set(yaw, pitch);
 			m_classic_bodycam.Seed(yaw, pitch, yaw + m_classic_bodycam_lag.x, pitch + m_classic_bodycam_lag.y);
 		}
+		const Fvector2 previous_lag = m_classic_bodycam_lag;
 		UpdateClassicBodycamHip(yaw, pitch, dt, max_lag);
+		if (!free_aim)
+		{
+			// Keep the displayed view continuous when the weapon leaves the HUD.
+			const float retention = expf(-6.f * dt);
+			m_classic_bodycam_lag.set(previous_lag.x * retention, previous_lag.y * retention);
+			m_classic_bodycam_target.set(yaw, pitch);
+			m_classic_bodycam.Seed(yaw, pitch, yaw + m_classic_bodycam_lag.x, pitch + m_classic_bodycam_lag.y);
+		}
 		display_roll = float(m_classic_bodycam.State().displayRoll);
 	}
 

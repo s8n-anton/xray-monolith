@@ -244,11 +244,13 @@ local intercepts = {
 local next_index = {}
 local callback_order = {}
 local callback_constraints = {}
+local dispatch_order = {}
 
 for name,v in pairs(intercepts) do
 	next_index[name] = 1
 	callback_order[name] = {}
 	callback_constraints[name] = {}
+	dispatch_order[name] = {}
 end
 
 local function callback_priority_name(priority)
@@ -509,10 +511,11 @@ local function callback_reorder(name)
 		end
 	end
 
-	-- Commit only after the entire graph has been proven valid.
+	-- Publish a new snapshot so a dispatch already in progress keeps its original order.
 	for priority = 1, #proposed_order do
 		callbacks[proposed_order[priority]] = priority
 	end
+	dispatch_order[name] = proposed_order
 	return true
 end
 
@@ -527,6 +530,7 @@ end
 function callback_add(name)
 	if (not intercepts[name]) then
 		intercepts[name] = {}
+		dispatch_order[name] = {}
 		next_index[name] = 1
 		callback_order[name] = {}
 		callback_constraints[name] = {}
@@ -627,6 +631,12 @@ function callback_unset(name,func_or_userdata)
 
 		local ok, reorder_error = callback_reorder(name)
 		if not ok then
+			-- Removal is already committed. Keep the remaining numeric order.
+			local order = {}
+			for callback in spairs(intercepts[name], sort_func_values_ascend) do
+				order[#order + 1] = callback
+			end
+			dispatch_order[name] = order
 			printf("![axr_main callback_unset] failed to reorder callback %s after unregistering %s: %s", name, tostring(func_or_userdata), reorder_error)
 			callstack()
 		end
@@ -637,8 +647,10 @@ function callback_unset(name,func_or_userdata)
 end
 
 function make_callback(name,...)
-	if (intercepts[name]) then
-		for func_or_userdata, v in spairs(intercepts[name], sort_func_values_ascend) do 
+	local order = dispatch_order[name]
+	if order then
+		for i = 1, #order do
+			local func_or_userdata = order[i]
 			if (type(func_or_userdata) == "function") then 
 				func_or_userdata(...)
 			elseif (func_or_userdata[name]) then

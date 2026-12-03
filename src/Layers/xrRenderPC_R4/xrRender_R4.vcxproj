@@ -566,6 +566,7 @@
     <ClInclude Include="light_gi.h" />
     <ClInclude Include="r2_types.h" />
     <ClInclude Include="r4.h" />
+    <ClInclude Include="r4_shader_warmup.h" />
     <ClInclude Include="r4_rendertarget.h" />
     <ClInclude Include="svp_target.h" />
     <ClInclude Include="svp_camera.h" />
@@ -776,6 +777,8 @@
     <ClCompile Include="light_GI.cpp" />
     <ClCompile Include="r2_test_hw.cpp" />
     <ClCompile Include="r4.cpp" />
+    <ClCompile Include="..\xrRender\occ_engine_moc.cpp" />
+    <ClCompile Include="r4_shader_warmup.cpp" />
     <ClCompile Include="svp_target.cpp" />
     <ClCompile Include="svp_optics.cpp" />
     <ClCompile Include="svp_nearblur.cpp" />
@@ -828,6 +831,7 @@
       <Project>{fa169092-ea3e-40c1-8e5a-a2b575700fe8}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
     </ProjectReference>
+    <ProjectReference Include="$(SolutionDir)3rd party\moc\moc.vcxproj"><Project>{44d6edb9-1ee8-4622-a874-0ac965958c2c}</Project><ReferenceOutputAssembly>false</ReferenceOutputAssembly></ProjectReference>
     <ProjectReference Include="$(SolutionDir)xrCore\xrCore.vcxproj">
       <Project>{a0f7d1fb-59a7-4717-a7e4-96f37e91998e}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>

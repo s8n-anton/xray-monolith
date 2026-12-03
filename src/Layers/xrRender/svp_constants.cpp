@@ -12,6 +12,47 @@
 
 #include "svp_constants.h"
 
+extern Fvector4 ps_s3ds_param_1, ps_s3ds_param_2, ps_s3ds_param_3, ps_s3ds_param_4;
+extern int ps_markswitch_current, ps_markswitch_count;
+extern Fvector4 ps_markswitch_color, scope_objective_lens_offset;
+extern float ps_s3ds_objective_mm;
+extern int ps_r__svp_authored_optics;
+
+namespace
+{
+thread_local const SvpOpticInputs* optic_frame = nullptr;
+}
+
+SvpOpticInputs ReadSvpOptics()
+{
+	if (optic_frame)
+		return *optic_frame;
+
+	SvpOpticInputs inputs{ps_s3ds_param_1, ps_s3ds_param_2, ps_s3ds_param_3, ps_s3ds_param_4,
+		ps_markswitch_color, scope_objective_lens_offset, ps_s3ds_objective_mm,
+		ps_markswitch_current, ps_markswitch_count, ps_r__svp_authored_optics != 0};
+    if (ReadSvpOpticProfile(inputs.profile, Device.dwFrame))
+    {
+        inputs.objective_offset = inputs.profile.objective_offset;
+        inputs.objective_mm = inputs.profile.objective_mm;
+    }
+    return inputs;
+}
+
+SvpOpticFrame::SvpOpticFrame(bool active) : previous(optic_frame)
+{
+	if (active)
+	{
+		values = ReadSvpOptics();
+		optic_frame = &values;
+	}
+}
+
+SvpOpticFrame::~SvpOpticFrame()
+{
+	optic_frame = previous;
+}
+
 // pip intent flags for the patched 3DSS shaders, x/y/z = strip parallax shadow / chromatism /
 // nvg blur under true PiP, the per-image-type judgment lives in the shader
 static class svp_control_binder : public R_constant_setup
@@ -29,17 +70,16 @@ static class svp_control_binder : public R_constant_setup
 	}
 } binder_svp_control;
 
-// glass optics tunables, x = illuminated reticle washout, y = field curvature edge softness, z = ACOG fiber sun mode
+// glass optics tunables, x = illuminated reticle washout, y = field curvature edge softness, z = reticle daylight source
 static class svp_glass_binder : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
 		extern float ps_r__svp_reticle_washout;
 		extern float ps_r__svp_field_curve;
-		extern int ps_r__svp_acog_fiber;
 		extern int ps_r__svp_autoflip_reticle;
 		if (Device.true_pip_on)
-			RCache.set_c(C, ps_r__svp_reticle_washout, ps_r__svp_field_curve, ps_r__svp_acog_fiber ? 1.f : 0.f, ps_r__svp_autoflip_reticle ? 1.f : 0.f);
+			RCache.set_c(C, ps_r__svp_reticle_washout, ps_r__svp_field_curve, ReadSvpOptics().profile.reticle_uses_sun ? 1.f : 0.f, ps_r__svp_autoflip_reticle ? 1.f : 0.f);
 		else
 			RCache.set_c(C, 0.f, 0.f, 0.f, 0.f);
 	}

@@ -213,21 +213,13 @@ extern BOOL useSeparateUBGLKeybind;
 extern BOOL g_launcher_dynamic_range_zoom;
 void CWeaponMagazinedWGrenade::PerformSwitchGL()
 {
-	m_bGrenadeMode = !m_bGrenadeMode;
+	const bool entering_grenade_mode = !m_bGrenadeMode;
+	if (entering_grenade_mode)
+		zoomTypeBeforeLauncher = m_zoomtype == 1 ? 1 : 0;
 
-	if (useSeparateUBGLKeybind) {
-		u8 newzoomtype = 0;
-
-		if (g_aimmode_remember)
-		{
-			newzoomtype = zoomTypeBeforeLauncher;
-		}
-
-		SetZoomType(m_bGrenadeMode ? 2 : newzoomtype);
-	} else {
-		SetZoomType(m_bGrenadeMode ? 2 : 0);
-	}	
-
+	m_bGrenadeMode = entering_grenade_mode;
+	const bool remember_aim = useSeparateUBGLKeybind && g_aimmode_remember;
+	SetZoomType(m_bGrenadeMode ? 2 : (remember_aim ? zoomTypeBeforeLauncher : 0));
 	UpdateUIScope();
 
 	iMagazineSize = m_bGrenadeMode ? 1 : iMagazineSize2;

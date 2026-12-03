@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "svp_constants.h"
 
 #include "../../xrEngine/render.h"
 #include "../../xrEngine/irenderable.h"
@@ -113,7 +114,8 @@ void CDSGraphManager::svp_set_ssa_cull(float strength, float cov)
 }
 
 template<typename T, bool Reverse>
-void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T, Reverse>& graph, bool _clear)
+void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T, Reverse>& graph, bool _clear,
+	const Fvector4* scope_hud_params, bool (*accept)(const ShaderElement&))
 {
 #if defined(USE_DX11) && RENDER == R_R4
     gra_temporal::SetIdentity(nullptr, nullptr);
@@ -125,12 +127,16 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 
 	for (auto& item : graph)
 	{
+		if (accept && (!item.pSE || !accept(*item.pSE)))
+			continue;
 		if (svp_cull_reject(item.pVisual, item.pMatrix)) { if (ps_r__svp_stats) ++svp_stats_cull_reject; continue; } // pip skip off-cone SVP geometry
 		if (svp_ssa_reject(item))
 			continue;
 		dxRender_Visual* V = item.pVisual;
 		VERIFY(V && V->shader._get());
 		RCache.set_Element(item.pSE);
+		if (scope_hud_params)
+			RCache.set_c("m_hud_params", *scope_hud_params);
 		// hud matrices resolve through the pose latch, everything else passes through untouched
 		RCache.set_xform_world(*svp_pose_of(item.pMatrix));
 		RImplementation.apply_object(item.pObject);
@@ -141,6 +147,9 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 		//}
 #if defined(USE_DX11) && RENDER == R_R4
         gra_temporal::SetIdentity(V, item.pObject, item.b_hud_mode);
+#endif
+#if defined(USE_DX11) && RENDER == R_R4
+		SvpHudBoneDraw snapshot(Device.true_pip_on && item.b_hud_mode);
 #endif
 		V->Render(calcLOD(svp_ssa(item.ssa), V->vis.sphere.R));
 	}
@@ -425,6 +434,9 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 // HUD render
 void CDSGraphManager::r_dsgraph_render_hud(bool _clear)
 {
+#if defined(USE_DX11) && RENDER == R_R4
+	SvpHudBoneDraw snapshot(Device.true_pip_on);
+#endif
 	PROF_EVENT("r_dsgraph_render_hud");
 	CHudInitializer initializer(true);
 
@@ -533,7 +545,26 @@ void CDSGraphManager::r_dsgraph_render_ScopeSorted()  //  Redotix99: for 3D Shad
 
 	// Rendering
 	RImplementation.rmNear();
-	r_dsgraph_render_graph_sorted(RGraph.mapScopeHUDSorted, true);
+	const Fvector4* override_params = nullptr;
+#if RENDER == R_R4
+	Fvector4 passive_glass_params;
+	const auto& viewport = Device.m_SecondViewport;
+	if (viewport.svp_alt_sight && !viewport.IsScopeRenderActive() && ReadSvpOptics().param3.x < 0.5f && g_pGamePersistent)
+	{
+		// The backup sight is aimed, but the primary optical lens is at rest.
+		passive_glass_params = g_pGamePersistent->m_pGShaderConstants->hud_params;
+		passive_glass_params.x = 0.f;
+		override_params = &passive_glass_params;
+	}
+#endif
+#if RENDER == R_R4
+    const bool keep_for_native_depth = dlss::Active();
+#else
+    const bool keep_for_native_depth = false;
+#endif
+    r_dsgraph_render_graph_sorted(RGraph.mapScopeHUDSorted, !keep_for_native_depth, override_params);
+	if (override_params)
+		RCache.set_Constants(static_cast<R_constant_table*>(nullptr));
 	RImplementation.rmNormal();
 }
 #endif
@@ -570,20 +601,16 @@ void CDSGraphManager::r_dsgraph_extract_native_ui()
 
 void CDSGraphManager::r_dsgraph_extract_native_lasers()
 {
-    const auto isNativeOverlay = [this](const auto& item, bool hud)
+    const auto isNativeOverlay = [](const auto& item, bool hud)
     {
-        bool reflex = false;
         for (const auto& pass : item.pSE->passes)
         {
             const char* name = pass->ps ? pass->ps->cName.c_str() : nullptr;
-            if (name && !strncmp(name, "models_laserbeam", sizeof("models_laserbeam") - 1))
-            {
-                RGraph.hasNativeLaser = true;
+            if (name && (!strncmp(name, "models_laserbeam", sizeof("models_laserbeam") - 1) ||
+                (hud && dlss::IsReflexOverlayShader(name))))
                 return true;
-            }
-            reflex |= name && hud && dlss::IsReflexOverlayShader(name);
         }
-        return reflex;
+        return false;
     };
 
     auto& hud = RGraph.mapHUDSorted;
@@ -600,10 +627,11 @@ void CDSGraphManager::r_dsgraph_extract_native_lasers()
     dlss::RemoveNativeUiDuplicates(world.Distort, RGraph.mapGraWorldLasers);
 }
 
-void CDSGraphManager::r_dsgraph_render_native_lasers()
+void CDSGraphManager::r_dsgraph_render_native_lasers(bool world, bool hud)
 {
-    r_dsgraph_render_graph_sorted(RGraph.mapGraWorldLasers, true);
-    if (RGraph.mapGraHudLasers.empty()) return;
+    if (world)
+        r_dsgraph_render_graph_sorted(RGraph.mapGraWorldLasers, true);
+    if (!hud || RGraph.mapGraHudLasers.empty()) return;
 
     CHudInitializer initializer(true);
     RImplementation.rmNear();
@@ -624,6 +652,24 @@ void CDSGraphManager::r_dsgraph_render_native_ui(bool renderHudUi)
 }
 #endif
 
+#if defined(USE_DX11) && RENDER == R_R4
+static bool svp_sorted_lightplane(const ShaderElement& element)
+{
+	for (const auto& pass : element.passes)
+	{
+		if (!pass->vs || !pass->ps)
+			continue;
+		const std::string_view vs = pass->vs->cName.c_str();
+		const std::string_view ps = pass->ps->cName.c_str();
+		constexpr std::string_view model = "model_def_lplanes";
+		if (ps == "base_lplanes" && (vs == model ||
+			(vs.size() > model.size() && vs.substr(0, model.size()) == model && vs[model.size()] == '_')))
+			return true;
+	}
+	return false;
+}
+#endif
+
 void CDSGraphManager::r_dsgraph_render_sorted_hud()
 {
 	PROF_EVENT("r_dsgraph_render_sorted_hud");
@@ -640,28 +686,67 @@ void CDSGraphManager::r_dsgraph_render_sorted_hud()
 			HW.pContext->CopyResource(dst, src);
 	}
 #endif
+	auto& sorted = RGraph.mapHUDSorted.Sorted;
+	const bool clear = svp_clear_shared_list(true);
+#if defined(USE_DX11) && RENDER == R_R4
+	if (Device.m_SecondViewport.m_render_pass_is_svp &&
+		!Device.m_SecondViewport.electronic_sensor_active && ReadSvpOptics().param3.x < 0.5f)
+	{
+		{
+			CHudInitializer initializer(true);
+			RImplementation.rmNear();
+			r_dsgraph_render_graph_sorted(sorted, false, nullptr,
+				[](const ShaderElement& element) { return !svp_sorted_lightplane(element); });
+			RImplementation.rmNormal();
+		}
+		extern int scope_svp_enabled;
+		if (scope_svp_enabled >= 2)
+			r_dsgraph_render_graph_sorted(sorted, false, nullptr, svp_sorted_lightplane);
+		if (clear)
+			sorted.clear();
+		return;
+	}
+#endif
 	CHudInitializer initializer(true);
 
 	RImplementation.rmNear();
 	// combine order, main clears last so hud-sorted overlays survive the scope pass
-	r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Sorted, svp_clear_shared_list(true));
+	r_dsgraph_render_graph_sorted(sorted, clear);
 	RImplementation.rmNormal();
 }
 
 //////////////////////////////////////////////////////////////////////////
 // strict-sorted render
-void CDSGraphManager::r_dsgraph_render_emissive(bool clear, bool renderHUD)
+void CDSGraphManager::r_dsgraph_render_emissive(bool clear, bool renderHUD, bool renderHudEmissive)
 {
 	PROF_EVENT("r_dsgraph_render_emissive");
 #if	RENDER!=R_R1
 	r_dsgraph_render_graph_sorted(RGraph.mapStaticSorted.Emissive, clear);
 	r_dsgraph_render_graph_sorted(RGraph.mapDynamicSorted.Emissive, clear);
+	if (!renderHudEmissive && !renderHUD)
+		return;
+
+#if defined(USE_DX11) && RENDER == R_R4
+	if (Device.m_SecondViewport.m_render_pass_is_svp &&
+		!Device.m_SecondViewport.electronic_sensor_active && ReadSvpOptics().param3.x < 0.5f)
+	{
+		extern int scope_svp_enabled;
+		if (renderHudEmissive && scope_svp_enabled >= 2)
+		{
+			// Match the scope HUD geometry's camera and depth range.
+			RImplementation.rmNormal();
+			r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Emissive, clear);
+		}
+		return;
+	}
+#endif
 	
 	//	HACK: Calculate this only once
 	CHudInitializer initializer(true);
 
 	RImplementation.rmNear();
-	r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Emissive, clear);
+	if (renderHudEmissive)
+		r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Emissive, clear);
 	
 	if (renderHUD)
 		r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Sorted, false);

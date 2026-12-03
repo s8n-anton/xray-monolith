@@ -5,6 +5,10 @@
 #include "stdafx.h"
 #include "HOM.h"
 #include "occRasterizer.h"
+#if RENDER == R_R4
+#include "occ_engine.h"
+extern int ps_r__hom_moc, ps_r__hom_moc_res;
+#endif
 #include "../../xrEngine/GameFont.h"
 
 #include "../../xrCore/profiler.h"
@@ -147,6 +151,11 @@ void CHOM::Load()
 
 void CHOM::Unload()
 {
+#if RENDER == R_R4
+    occ_engine_moc_release();
+    m_use_moc = false;
+    m_moc_resolution = -1;
+#endif
 	xr_delete(m_pModel);
 	xr_free(m_pTris);
 	bEnabled = FALSE;
@@ -201,7 +210,8 @@ void CHOM::Render_DB(CFrustum& base)
 	CDB::RESULT* end = xrc.r_end();
 
 	Fvector COP = Device.vCameraPosition;
-	end = std::remove_if(it, end, pred_fb(m_pTris));
+	if (!m_use_moc)
+		end = std::remove_if(it, end, pred_fb(m_pTris));
 	{
         PROF_EVENT("Render.HOM.SortOccluders");
         PROF_TAG("Triangles", u32(end - it));
@@ -240,6 +250,14 @@ void CHOM::Render_DB(CFrustum& base)
 		// Access to triangle vertices
 		CDB::TRI& t = m_pModel->get_tris()[it->id];
 		Fvector* v = m_pModel->get_verts();
+#if RENDER == R_R4
+        if (m_use_moc)
+        {
+            Fvector vertices[3] = {v[t.verts[0]], v[t.verts[1]], v[t.verts[2]]};
+            occ_engine_moc().emit(T, vertices);
+            continue;
+        }
+#endif
 		src.clear();
 		dst.clear();
 		src.push_back(v[t.verts[0]]);
@@ -278,9 +296,28 @@ void CHOM::Render(CFrustum& base)
 	if (!bEnabled) return;
 
 	Device.Statistic->RenderCALC_HOM.Begin();
-	Raster.clear();
-	Render_DB(base);
-	Raster.propagade();
+#if RENDER == R_R4
+    const bool requested = ps_r__hom_moc != 0;
+    if (m_use_moc != requested || (requested && m_moc_resolution != ps_r__hom_moc_res))
+    {
+        m_use_moc = requested;
+        m_moc_resolution = ps_r__hom_moc_res;
+        Msg("* [HOM] backend=%s MOC-resolution-preset=%d", m_use_moc ? "Intel MOC" : "legacy", m_moc_resolution);
+    }
+    if (m_use_moc)
+    {
+        occ_engine_moc_set_res(m_moc_resolution);
+        occ_engine_moc().begin_frame(Device.mFullTransform, Device.vCameraPosition, VIEWPORT_NEAR);
+        Render_DB(base);
+        occ_engine_moc().end_frame();
+    }
+    else
+#endif
+    {
+        Raster.clear();
+        Render_DB(base);
+        Raster.propagade();
+    }
 	MT_frame_rendered.store(Device.dwFrame, std::memory_order_release);
 	Device.Statistic->RenderCALC_HOM.End();
 }
@@ -333,13 +370,19 @@ BOOL CHOM::visible(Fbox3& B)
 {
 	if (!bEnabled) return TRUE;
 	if (B.contains(Device.vCameraPosition)) return TRUE;
-	return _visible(B, m_xform_01);
+	#if RENDER == R_R4
+    if (m_use_moc) return occ_engine_moc().test_box(B);
+#endif
+    return _visible(B, m_xform_01);
 }
 
 BOOL CHOM::visible(Fbox2& B, float depth)
 {
 	if (!bEnabled) return TRUE;
-	return Raster.test(B.min.x, B.min.y, B.max.x, B.max.y, depth);
+	#if RENDER == R_R4
+    if (m_use_moc) return TRUE; // No world-space bound; conservatively keep screen-space queries.
+#endif
+    return Raster.test(B.min.x, B.min.y, B.max.x, B.max.y, depth);
 }
 
 BOOL CHOM::visible(Fsphere& S)
@@ -364,7 +407,12 @@ BOOL CHOM::visible(vis_data& vis)
 #ifdef DEBUG
 	Device.Statistic->RenderCALC_HOM.Begin	();
 #endif
-	BOOL result = _visible(vis.box, m_xform_01);
+	BOOL result;
+#if RENDER == R_R4
+    if (m_use_moc) result = occ_engine_moc().test_box(vis.box);
+    else
+#endif
+        result = _visible(vis.box, m_xform_01);
 	u32 delay = 1;
 	if (result)
 	{
@@ -387,6 +435,9 @@ BOOL CHOM::visible(vis_data& vis)
 BOOL CHOM::visible(sPoly& P)
 {
 	if (!bEnabled) return TRUE;
+#if RENDER == R_R4
+    if (m_use_moc) return occ_engine_moc().test_poly(P.begin(), u32(P.size()));
+#endif
 
 	// Find min/max points of xformed-box
 	Fvector2 min, max;

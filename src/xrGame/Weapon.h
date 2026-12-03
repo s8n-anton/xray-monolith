@@ -539,7 +539,6 @@ protected:
 	Fmatrix m_StrapOffset;
 	bool m_strapped_mode;
 	bool m_can_be_strapped;
-	bool isGrenadeLauncherActive = false;
 	u8 zoomTypeBeforeLauncher = 0;
 	float m_fSafeModeRotateTime;
 	SafemodeAnm m_safemode_anm[2];

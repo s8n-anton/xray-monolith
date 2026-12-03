@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "../xrRender/svp_constants.h"
 #include "../xrRender/FBasicVisual.h" // pip dxRender_Visual (GetTexture/Render) for draw_scope
 #include "../xrRender/SkeletonX.h" // pip lens bone latch compensation for the skinned lens draws
 #include "../../xrEngine/igame_persistent.h" // pip env-driven eye pupil for the exit-pupil twilight dimming
@@ -17,15 +18,6 @@ static float svp_objective_mm()
 
 // pip electronic overlay actually on screen, NV shows only with its overlay on (markswitch 0),
 // thermal shows until the overlay is dropped (markswitch < 2)
-static bool svp_overlay_active(float param3x, int markswitch)
-{
-	return (param3x >= 0.5f) && ((param3x < 1.5f) ? (markswitch == 0) : (markswitch < 2));
-}
-// pip thermal-typed optic with its overlay on, near-blur skips these so they keep full DoF
-static bool svp_thermal_active(float param3x, int markswitch)
-{
-	return (param3x >= 1.5f) && svp_overlay_active(param3x, markswitch);
-}
 
 // pip near-field defocus pass, true when it dispatched else the caller copies
 bool CRenderTarget::svp_nearblur_pass()
@@ -33,11 +25,10 @@ bool CRenderTarget::svp_nearblur_pass()
 	// pip near-field defocus replaces the plain copy in the realism mode, thermal sensors keep
 	// full depth of field so they take the plain copy
 	extern float ps_r__svp_near_blur;
-	extern Fvector4 ps_s3ds_param_3;
-	extern int ps_markswitch_current;
 	// thermal keeps full DoF only while its overlay is on, markswitch >= 2 falls back to a plain
 	// relayed image that should defocus like any optic
-	const bool thermal_active = svp_thermal_active(ps_s3ds_param_3.x, ps_markswitch_current);
+	const auto optic = ReadSvpOptics();
+	const bool thermal_active = optic.IsThermalDisplayOn();
 	if (ps_r__svp_near_blur > 0.01f && scope_svp_enabled >= 2 && !thermal_active
 		&& rt_Position && rt_secondVP->pRT)
 	{

@@ -1,0 +1,26 @@
+#include "screenspace_common.h"
+#include "night_vision.h"
+
+Texture2D<float4> gra_scene;
+Texture2D<float4> gra_light;
+Texture2D<float4> gra_thermal_screen;
+float gra_thermal_ready;
+
+float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
+{
+    const int3 pixel = int3(int2(position.xy), 0);
+    const float tubes = frac(shader_param_8.x) * 10.0f;
+    const float lens = compute_lens_mask(aspect_ratio_correction(uv), tubes);
+    const float3 sensor = gra_light.Load(pixel).rgb;
+    float light = sensor.g;
+    if (gra_thermal_ready > 0.5f)
+    {
+        float4 thermal = gra_thermal_screen.Load(pixel);
+        light = lerp(light, thermal.g, thermal.a);
+    }
+    // Inside the tube reconstruct the sensor channels in the same space as the
+    // NVG near blur. Retain the graded scene where the tube does not apply.
+    const float3 scene = gra_scene.Load(pixel).rgb;
+    const float3 color = gra_thermal_ready > 0.5f ? scene : lerp(scene, sensor, lens);
+    return float4(color, light * lens);
+}

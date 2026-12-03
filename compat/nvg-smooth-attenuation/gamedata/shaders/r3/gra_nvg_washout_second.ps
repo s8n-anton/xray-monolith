@@ -1,0 +1,21 @@
+Texture2D<float4> gra_light;
+SamplerState gra_sampler;
+float4 gra_washout_filter; // reciprocal render dimensions
+
+float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
+{
+    float light = gra_light.SampleLevel(gra_sampler, uv, 0).g;
+    float weight = 0.0f;
+    for (int ring = 1; ring <= 4; ++ring)
+    {
+        for (int direction = 0; direction < 16; ++direction)
+        {
+            const float angle = direction * (6.28318530718f / 16.0f);
+            const float2 offset = float2(cos(angle), sin(angle)) * (4.0f * ring);
+            const float sampleLight = gra_light.SampleLevel(gra_sampler, uv + offset * gra_washout_filter.xy, 0).g;
+            light += 4.0f * sampleLight;
+            weight += sampleLight > 0.0f ? 1.0f : 0.1f * ring;
+        }
+    }
+    return float4(0.0f, light / weight, 0.0f, 0.0f);
+}
