@@ -50,9 +50,17 @@ void CRenderTarget::phase_nightvision()
 	RCache.Vertex.Unlock(4, g_combine->vb_stride);
 
 	//Set pass
+#if defined(USE_DX11)
+    // Bind the destination before the backend applies the scene shader resource.
+    if (dlss::Configured())
+        HW.pContext->OMSetRenderTargets(1, &dest_rt->pRT, nullptr);
+#endif
 	RCache.set_Element(s_nightvision->E[ps_r2_nightvision]);
 #if defined(USE_DX11)
 	RCache.set_c("gra_nvg_dlss_palette", match_dlss_palette ? 1.f : 0.f);
+	RCache.set_c("gra_nvg_has_laser_buffer", rt_gra_nvg_laser ? 1.f : 0.f);
+	RCache.set_c("gra_nvg_has_scope_mark", nvg_scope_mark_ready ? 1.f : 0.f);
+	RCache.set_c("gra_thermal_ready", thermal_overlay_ready ? 1.f : 0.f);
 #endif
 
 	//Set geometry
@@ -231,18 +239,25 @@ void CRenderTarget::phase_heatvision()
 //--DSR-- HeatVision_start
 
 #if defined(USE_DX11)	//  Redotix99: for 3D Shader Based Scopes 		(sorry for using the nightvision phase file)
-void CRenderTarget::phase_3DSSReticle()
+void CRenderTarget::phase_3DSSReticle(const ref_rt* scene)
 {
 	HW.pContext->CopyResource(rt_Generic_2->pTexture->surface_get(), RImplementation.Target->rt_Position->pTexture->surface_get());
 
-	HW.pContext->CopyResource(rt_Generic_temp->pTexture->surface_get(), rt_Generic_0->pTexture->surface_get());
+	HW.pContext->CopyResource(rt_Generic_temp->pSurface, (scene ? *scene : rt_Generic_0)->pSurface);
 
-	u_setrt(RImplementation.Target->rt_Generic_0, RImplementation.Target->rt_Position, 0, HW.pBaseZB);
+	if (scene)
+		u_setrt(rt_Generic_0, nullptr, nullptr, dlss::SceneDepth());
+	else
+		u_setrt(rt_Generic_0, rt_Position, nullptr, dlss::SceneDepth());
 
 	RCache.set_CullMode(CULL_CCW);
 	RCache.set_Stencil(FALSE);
 	RCache.set_ColorWriteEnable();
 
+	if (nvg_scope_mark_ready)
+		RCache.set_RT(rt_gra_nvg_scope_mark->pRT, 3);
 	RImplementation.render_Reticle();
+	if (nvg_scope_mark_ready)
+		RCache.set_RT(nullptr, 3);
 };
 #endif

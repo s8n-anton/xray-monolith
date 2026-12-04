@@ -353,6 +353,7 @@ BOOL CSoundRender_Emitter::update_culling(float dt)
 
 	if (b2D)
 	{
+        m_occlusion_cache.Invalidate();
 		occluder_volume = 1.f;
 		fade_volume += dt * 10.f * (bStopping ? -1.f : 1.f);
 		volume_att = p_source.volume;
@@ -363,7 +364,8 @@ BOOL CSoundRender_Emitter::update_culling(float dt)
 		float dist = SoundRender->listener_position().distance_to(p_source.position);
 		if (dist > p_source.max_distance)
 		{
-			smooth_volume = 0;
+			m_occlusion_cache.Invalidate();
+            smooth_volume = 0;
 			return FALSE;
 		}
 
@@ -383,7 +385,29 @@ BOOL CSoundRender_Emitter::update_culling(float dt)
 		//v2v3v4 out
 
 		// Update occlusion
-		float occ = (owner_data->g_type == SOUND_TYPE_WORLD_AMBIENT) ? 1.0f : SoundRender->get_occlusion(p_source.position, .2f, occluder);
+		float occ = 1.f;
+        if (owner_data->g_type == SOUND_TYPE_WORLD_AMBIENT)
+            m_occlusion_cache.Invalidate();
+        else if (!g_sound_occlusion_cache_enabled.load(std::memory_order_acquire))
+        {
+            m_occlusion_cache.Invalidate();
+            occ = SoundRender->get_occlusion(p_source.position, .2f, occluder);
+        }
+        else
+        {
+            const unsigned epoch = g_sound_occlusion_cache_generation.load(std::memory_order_acquire);
+            const Fvector listener = SoundRender->listener_position();
+            // Avoid reusing a ray after teleportation or rapid travel. Ordinary motion remains rate-limited.
+            const bool displaced = m_occlusion_source.distance_to_sqr(p_source.position) >= 1.f ||
+                m_occlusion_listener.distance_to_sqr(listener) >= 1.f;
+            if (m_occlusion_cache.NeedsRefresh(dt, epoch, displaced))
+            {
+                m_occlusion_cache.Store(SoundRender->get_occlusion(p_source.position, .2f, occluder), epoch);
+                m_occlusion_source = p_source.position;
+                m_occlusion_listener = listener;
+            }
+            occ = m_occlusion_cache.value;
+        }
 		volume_lerp(occluder_volume, occ, 1.f, dt);
 		clamp(occluder_volume, 0.f, 1.f);
 	}

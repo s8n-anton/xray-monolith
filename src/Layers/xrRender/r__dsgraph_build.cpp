@@ -18,30 +18,27 @@ using namespace R_dsgraph;
 
 #if RENDER == R_R4
 static bool queue_native_laser(mapSorted_T& queue, float dist, float ssa, IRenderable* object,
-	dxRender_Visual* visual, const Fmatrix& transform, ShaderElement* element, bool& hasNativeLaser, bool hud = false)
+	dxRender_Visual* visual, const Fmatrix& transform, ShaderElement* element, bool hud = false)
 {
 	if (!element || !element->flags.bStrictB2F || !dlss::Active())
 		return false;
 
-	bool laser = false;
-	bool reflex = false;
 	for (const auto& pass : element->passes)
 	{
 		const char* name = pass->ps ? pass->ps->cName.c_str() : nullptr;
-		laser |= name && !strncmp(name, "models_laserbeam", sizeof("models_laserbeam") - 1);
-		reflex |= name && hud && dlss::IsReflexOverlayShader(name);
-	}
-	if (!laser && !reflex)
-		return false;
+		if (!name || (strncmp(name, "models_laserbeam", sizeof("models_laserbeam") - 1) &&
+			!(hud && dlss::IsReflexOverlayShader(name))))
+			continue;
 
-	auto& item = queue.insertInAnyWay(dist)->val;
-	item.ssa = ssa;
-	item.pObject = object;
-	item.pVisual = visual;
-	item.Matrix = transform;
-	item.se = element;
-	hasNativeLaser |= laser;
-	return true;
+		auto& item = queue.insertInAnyWay(dist)->val;
+		item.ssa = ssa;
+		item.pObject = object;
+		item.pVisual = visual;
+		item.Matrix = transform;
+		item.se = element;
+		return true;
+	}
+	return false;
 }
 #endif
 
@@ -90,7 +87,7 @@ void R_dsgraph_structure::r_dsgraph_insert_dynamic(dxRender_Visual* pVisual, Fve
 	if (phase == CRender::PHASE_NORMAL && sh && pmask[sh->flags.iPriority / 2] && !sh->flags.iScopeLense &&
 		(RI.val_bHUD ? !RI.val_bCamAttached : !RI.val_bInvisible) &&
 		queue_native_laser(RI.val_bHUD ? mapGraHudLasers : mapGraWorldLasers, distSQ, SSA,
-			RI.val_pObject, pVisual, *RI.val_pTransform, sh, hasNativeLaser, RI.val_bHUD))
+			RI.val_pObject, pVisual, *RI.val_pTransform, sh, RI.val_bHUD))
 		return;
 #endif
 
@@ -391,7 +388,7 @@ void R_dsgraph_structure::r_dsgraph_insert_static(dxRender_Visual* pVisual)
 	ShaderElement* sh = RI.rimp_select_sh_static(pVisual, distSQ);
 #if RENDER == R_R4
 	if (phase == CRender::PHASE_NORMAL && sh && pmask[sh->flags.iPriority / 2] && !sh->flags.isWater &&
-		queue_native_laser(mapGraWorldLasers, distSQ, SSA, nullptr, pVisual, Fidentity, sh, hasNativeLaser))
+		queue_native_laser(mapGraWorldLasers, distSQ, SSA, nullptr, pVisual, Fidentity, sh))
 		return;
 #endif
 

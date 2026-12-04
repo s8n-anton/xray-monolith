@@ -11,6 +11,8 @@ void ReleaseTargets();
 void ShutdownDevice();
 void BeginScene();
 void EndScene(bool invalidateHistory = false);
+unsigned HistoryGeneration();
+bool NvgWashoutAvailable();
 bool Active();
 bool TemporalScene();
 bool UsesFsr();

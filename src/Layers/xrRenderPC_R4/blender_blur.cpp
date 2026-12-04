@@ -19,6 +19,7 @@ void CBlender_blur::Compile(CBlender_Compile& C)
 		C.r_dx10Texture("s_image", r2_RT_generic0);
 		C.r_dx10Texture("s_position", r2_RT_P);
 		C.r_dx10Texture("s_lut_atlas", "shaders\\lut_atlas");
+        C.r_dx10Texture("gra_thermal_screen", "$user$gra_thermal_overlay");
 
 		C.r_dx10Sampler("smp_nofilter");
 		C.r_dx10Sampler("smp_rtlinear");

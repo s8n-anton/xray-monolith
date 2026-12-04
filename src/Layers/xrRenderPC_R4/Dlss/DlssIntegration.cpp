@@ -11,6 +11,7 @@ namespace
 dlss::D3D11Backend backend;
 fsr3::D3D11Backend fsrBackend;
 bool useFsr = false;
+bool nvgWashout = false;
 Microsoft::WRL::ComPtr<ID3D11Texture2D> sceneDepth;
 Microsoft::WRL::ComPtr<ID3D11DepthStencilView> sceneDepthView;
 dlss::Size renderSize;
@@ -48,7 +49,8 @@ void ActivationFailed(const char* reason, const char* recovery)
     ShowBackendError(Method());
 }
 const char* BackendReason(const char* fallback) { return backendError[0] ? backendError : fallback; }
-void ResetHistory() { backend.ResetHistory(); fsrBackend.ResetHistory(); gra_temporal::ResetHistory(); }
+unsigned historyGeneration = 0;
+void ResetHistory() { ++historyGeneration; backend.ResetHistory(); fsrBackend.ResetHistory(); gra_temporal::ResetHistory(); }
 }
 
 unsigned RenderScreenWidth() { return inScene ? dlss::RenderWidth() : Device.dwWidth; }
@@ -56,6 +58,9 @@ unsigned RenderScreenHeight() { return inScene ? dlss::RenderHeight() : Device.d
 
 namespace dlss
 {
+unsigned HistoryGeneration() { return historyGeneration; }
+bool NvgWashoutAvailable() { return nvgWashout; }
+
 void InitializeTargets()
 {
     PROF_EVENT("Render.Upscaler.InitializeTargets");
@@ -129,7 +134,21 @@ void InitializeTargets()
                 "Select a valid display resolution and DLSS quality, then Apply again.");
             return;
         }
-        if (!backend.Create(quality, size, display, RImplementation.o.dx11_hdr10, static_cast<Preset>(ps_r_dlss_preset)))
+        bool withNvgWashout = !RImplementation.o.dx11_hdr10;
+        for (const char* shader : {"r3\\gra_nvg_pack_light.ps", "r3\\gra_nvg_washout_first.ps",
+            "r3\\gra_nvg_washout_second.ps", "r3\\gra_nvg_history.ps", "r3\\gra_nvg_history_copy.ps"})
+            withNvgWashout = withNvgWashout && FS.exist(marker, "$game_shaders$", shader);
+
+        const auto preset = static_cast<Preset>(ps_r_dlss_preset);
+        bool created = backend.Create(quality, size, display, RImplementation.o.dx11_hdr10, preset, withNvgWashout);
+        if (!created && withNvgWashout)
+        {
+            withNvgWashout = false;
+            backendError[0] = 0;
+            created = backend.Create(quality, size, display, RImplementation.o.dx11_hdr10, preset);
+        }
+        nvgWashout = created && withNvgWashout;
+        if (!created)
         {
             ActivationFailed(BackendReason("DLSS feature creation failed."),
                 "Check the console/log and GPU driver/runtime. Reapply Upscaling or switch it Off.");
@@ -178,6 +197,7 @@ void ReleaseTargets()
     backend.ReleaseFeature();
     fsrBackend.Destroy();
     useFsr = false;
+    nvgWashout = false;
     sceneDepthView.Reset();
     sceneDepth.Reset();
     renderSize = {};

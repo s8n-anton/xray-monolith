@@ -227,7 +227,6 @@ void CRender::Render()
     dlss::EndScene();
 	mapGraWorldLasers.clear();
 	mapGraHudLasers.clear();
-	hasNativeLaser = false;
 	PIX_EVENT(CRender_Render);
 
 	VERIFY(0 == mapDistort.size() + mapHUDDistort.size());

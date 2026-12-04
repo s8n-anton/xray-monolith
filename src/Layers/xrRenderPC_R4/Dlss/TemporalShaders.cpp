@@ -72,8 +72,6 @@ std::shared_ptr<Program> cached_vertex;
 std::shared_ptr<Program> cached_pixel;
 u64 linked_vertex_identity = 0, linked_pixel_identity = 0;
 ComPtr<ID3D11PixelShader> linked_pixel;
-const CTexture *display_color_source = nullptr;
-ID3D11ShaderResourceView *display_color = nullptr;
 const CTexture *display_position_source = nullptr;
 const CTexture *display_heat_source = nullptr;
 ID3D11ShaderResourceView *display_position = nullptr;
@@ -1154,15 +1152,8 @@ void DisplayInputs(CTexture *position, ID3D11ShaderResourceView *position_view, 
     display_heat_source = heat;
     display_heat = heat_view;
 }
-void DisplayColor(CTexture *source, ID3D11ShaderResourceView *view)
-{
-    display_color_source = source;
-    display_color = view;
-}
 ID3D11ShaderResourceView *TextureView(CTexture *source, ID3D11ShaderResourceView *native)
 {
-    if (source && source == display_color_source)
-        return display_color;
     if (source && source == display_position_source)
         return display_position;
     if (source && source == display_heat_source)

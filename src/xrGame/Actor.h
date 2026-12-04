@@ -377,6 +377,10 @@ private:
 	Fvector2 m_classic_bodycam_ads_limits{};
 	Fvector m_classic_bodycam_ads_direction{};
 	bool m_classic_bodycam_ads = false;
+    bool m_classic_bodycam_ads_aligning = false;
+    Fvector2 m_classic_bodycam_ads_entry_lag{};
+    float m_classic_bodycam_ads_entry_zoom = 0.f;
+    float m_classic_bodycam_ads_entry_roll = 0.f;
 	u32 m_classic_bodycam_frame = u32(-2);
 
 protected:

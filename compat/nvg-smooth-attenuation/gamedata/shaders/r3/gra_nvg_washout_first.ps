@@ -1,0 +1,26 @@
+Texture2D<float4> gra_light;
+SamplerState gra_sampler;
+float4 shader_param_8;
+float4 gra_washout_filter; // reciprocal render dimensions, eighth-resolution flag
+
+float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
+{
+    const float cutoff = frac(shader_param_8.y);
+    const float radius = gra_washout_filter.z > 0.5f ? 1.0f : 1.5f;
+    const int rings = gra_washout_filter.z > 0.5f ? 4 : 6;
+    float light = gra_light.SampleLevel(gra_sampler, uv, 0).a;
+    float weight = 0.0f;
+    for (int ring = 1; ring <= rings; ++ring)
+    {
+        for (int direction = 0; direction < 12; ++direction)
+        {
+            const float angle = direction * (6.28318530718f / 12.0f);
+            const float2 offset = float2(cos(angle), sin(angle)) * (radius * ring);
+            const float sampleLight = gra_light.SampleLevel(gra_sampler, uv + offset * gra_washout_filter.xy, 0).a;
+            const float highpass = saturate((sampleLight - cutoff) / (1.0f - cutoff));
+            light += 8.0f * highpass;
+            weight += highpass > 0.0f ? 1.0f : 0.1f * ring;
+        }
+    }
+    return float4(0.0f, light / weight, 0.0f, 0.0f);
+}

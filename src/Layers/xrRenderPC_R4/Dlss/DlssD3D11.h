@@ -22,7 +22,7 @@ public:
 
     bool Initialize(ID3D11Device* device, const wchar_t* cachePath, Log log);
     bool OptimalSize(Quality quality, Size display, Size& render);
-    bool Create(Quality quality, Size render, Size display, bool hdr, Preset preset = Preset::Default);
+    bool Create(Quality quality, Size render, Size display, bool hdr, Preset preset = Preset::Default, bool alphaUpscaling = false);
     void ReleaseFeature();
     void Shutdown();
 

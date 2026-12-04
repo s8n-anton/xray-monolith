@@ -36,6 +36,9 @@ void CBlender_nightvision::Compile(CBlender_Compile& C)
 		break;
 	case 1:	
 		C.r_Pass("stub_screen_space", "nightvision_gen_1", FALSE, FALSE, FALSE);
+		C.r_dx10Texture("s_nvg_laser", "$user$gra_nvg_laser");
+        C.r_dx10Texture("gra_thermal_screen", "$user$gra_thermal_overlay");
+		C.r_dx10Texture("s_nvg_scope_mark", "$user$gra_nvg_scope_mark");
 		C.r_dx10Texture("s_position", r2_RT_P);	
 		C.r_dx10Texture("s_image", dlss::Configured() ? "$user$dlss_post_source" : r2_RT_generic0);
 		C.r_dx10Texture("s_bloom_new", r2_RT_pp_bloom);	
@@ -53,6 +56,9 @@ void CBlender_nightvision::Compile(CBlender_Compile& C)
 		break;	
 	case 2:	
 		C.r_Pass("stub_screen_space", "nightvision_gen_2", FALSE, FALSE, FALSE);
+		C.r_dx10Texture("s_nvg_laser", "$user$gra_nvg_laser");
+        C.r_dx10Texture("gra_thermal_screen", "$user$gra_thermal_overlay");
+		C.r_dx10Texture("s_nvg_scope_mark", "$user$gra_nvg_scope_mark");
 		C.r_dx10Texture("s_position", r2_RT_P);	
 		C.r_dx10Texture("s_image", dlss::Configured() ? "$user$dlss_post_source" : r2_RT_generic0);
 		C.r_dx10Texture("s_bloom_new", r2_RT_pp_bloom);	
@@ -69,6 +75,9 @@ void CBlender_nightvision::Compile(CBlender_Compile& C)
 		break;	
 	case 3:	
 		C.r_Pass("stub_screen_space", "nightvision_gen_3", FALSE, FALSE, FALSE);
+		C.r_dx10Texture("s_nvg_laser", "$user$gra_nvg_laser");
+        C.r_dx10Texture("gra_thermal_screen", "$user$gra_thermal_overlay");
+		C.r_dx10Texture("s_nvg_scope_mark", "$user$gra_nvg_scope_mark");
 		C.r_dx10Texture("s_position", r2_RT_P);	
 		C.r_dx10Texture("s_image", dlss::Configured() ? "$user$dlss_post_source" : r2_RT_generic0);
 		C.r_dx10Texture("s_bloom_new", r2_RT_pp_bloom);	

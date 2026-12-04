@@ -135,4 +135,5 @@
       <Filter>Core</Filter>
     </ClCompile>
   </ItemGroup>
+  <ItemGroup><ClInclude Include="SoundOcclusionCache.h" /></ItemGroup>
 </Project>

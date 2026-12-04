@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<string_table>
+  <string id="ui_mm_gra_hom_backend"><text>Hidden-object culling algorithm</text></string>
+  <string id="ui_mm_gra_hom_backend_desc"><text>Skips objects hidden behind obstacles. Intel MOC may improve performance in some scenes. Experimental: switch back to Standard if visible objects disappear.</text></string>
+  <string id="ui_mm_gra_hom_standard"><text>Standard</text></string>
+  <string id="ui_mm_gra_hom_moc"><text>Intel MOC (experimental)</text></string>
+  <string id="ui_mm_video_advanced_hom_backend_desc"><text>Skips objects hidden behind obstacles. Intel MOC may improve performance in some scenes. Experimental: switch back to Standard if visible objects disappear.</text></string>
+</string_table>

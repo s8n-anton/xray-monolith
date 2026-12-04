@@ -1213,6 +1213,14 @@ static class dlss_params : public R_constant_setup
         RCache.set_c(C, 0.0f, float(dlss::RenderWidth()), float(dlss::RenderHeight()), 0.0f);
     }
 } binder_dlss_params;
+
+static class cl_gra_dlss_magnifier : public R_constant_setup
+{
+    void setup(R_constant* C) override
+    {
+        RCache.set_c(C, dlss::Active() && !dlss::UsesFsr() ? 1.f : 0.f);
+    }
+} binder_gra_dlss_magnifier;
 static class dlss_temporal_jitter : public R_constant_setup
 {
     void setup(R_constant* C) override
@@ -1592,6 +1600,7 @@ void CBlender_Compile::SetMapping()
 	r_Constant("ssfx_jitter", &ssfx_jitter);
 #if defined(USE_DX11)
 	r_Constant("dlss_params", &binder_dlss_params);
+	r_Constant("gra_dlss_magnifier", &binder_gra_dlss_magnifier);
 	r_Constant("dlss_temporal_jitter", &binder_dlss_temporal_jitter);
 #endif
 	r_Constant("ssfx_pom", &ssfx_pom);

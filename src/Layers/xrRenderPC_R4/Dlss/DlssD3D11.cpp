@@ -111,7 +111,7 @@ bool D3D11Backend::OptimalSize(Quality quality, Size display, Size& render)
     return true;
 }
 
-bool D3D11Backend::Create(Quality quality, Size render, Size display, bool hdr, Preset preset)
+bool D3D11Backend::Create(Quality quality, Size render, Size display, bool hdr, Preset preset, bool alphaUpscaling)
 {
     ReleaseFeature();
     if (!m_parameters || !ValidPreset(preset) || quality == Quality::Off || quality > Quality::UltraPerformance ||
@@ -153,6 +153,7 @@ bool D3D11Backend::Create(Quality quality, Size render, Size display, bool hdr, 
     create.Feature.InTargetHeight = display.height;
     create.Feature.InPerfQualityValue = NgxQuality(quality);
     create.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
+    if (alphaUpscaling) create.InFeatureCreateFlags |= NVSDK_NGX_DLSS_Feature_Flags_AlphaUpscaling;
     if (hdr) create.InFeatureCreateFlags |= NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
 
     ComPtr<ID3DDeviceContextState> previous;

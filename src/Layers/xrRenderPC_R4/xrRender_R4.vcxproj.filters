@@ -1482,4 +1482,8 @@
       <Filter>Core</Filter>
     </ClCompile>
   </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="r4_shader_warmup.h" />
+    <ClCompile Include="r4_shader_warmup.cpp" />
+  </ItemGroup>
 </Project>

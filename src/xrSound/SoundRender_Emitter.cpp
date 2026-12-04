@@ -94,12 +94,14 @@ void CSoundRender_Emitter::Event_Propagade()
 
 void CSoundRender_Emitter::switch_to_2D()
 {
+    m_occlusion_cache.Invalidate();
 	b2D = TRUE;
 	set_priority(100.f);
 }
 
 void CSoundRender_Emitter::switch_to_Intro()
 {
+    m_occlusion_cache.Invalidate();
 	bIntro = true;
 	b2D = TRUE;
 	set_priority(100.f);
@@ -107,6 +109,7 @@ void CSoundRender_Emitter::switch_to_Intro()
 
 void CSoundRender_Emitter::switch_to_3D()
 {
+    m_occlusion_cache.Invalidate();
 	b2D = FALSE;
 }
 

@@ -217,11 +217,23 @@ public:
     ref_rt rt_gra_linear_color;
     ref_rt rt_gra_post_position;
     ref_rt rt_gra_post_heat;
+    ref_rt rt_gra_nvg_laser;
+    ref_rt rt_gra_nvg_scope_mark;
+    bool nvg_scope_mark_ready = false;
+    ref_rt rt_gra_nvg_packed;
+    ref_rt rt_gra_nvg_history[2];
+    ref_rt rt_gra_nvg_next[2];
+    ref_shader s_gra_nvg_washout;
+    ref_shader s_gra_nvg_history;
+    u32 nvg_history_generation = 0;
+    u32 nvg_history_frame = 0;
     ref_rt rt_gra_blur_vectors;
     ref_shader s_gra_motion_resolve;
     ref_shader s_gra_post_inputs;
     ref_shader s_gra_blur_vectors;
     void DrawNativeScreenQuad(ref_selement& element, float width, float height);
+    void DrawNvgLightPass(ref_rt& destination, ref_selement& element, float eighth = 0.f, const Fvector4* history = nullptr);
+    void StabilizeNvgWashout(float jitterX, float jitterY);
     void PrepareBlurMotion();
     void PrepareFsrColor(ref_rt& destination);
 
@@ -383,7 +395,7 @@ public:
 	ref_rt rt_dlss_post_color;
 	ref_rt rt_gra_thermal_overlay;
 	bool thermal_overlay_ready = false;
-	bool rendering_thermal_overlay = false;
+	bool optical_overlay_ready = false;
 	ref_texture t_dlss_output;
 	ref_shader s_postprocess_msaa;
 	ref_geom g_postprocess;
@@ -450,7 +462,7 @@ public:
 	void phase_fakescope(); //crookr
 	void phase_heatvision(); //--DSR-- HeatVision
 	void phase_3DSSReticle_temporal();
-	void phase_3DSSReticle(); // Redotix99: for 3D Shader Based Scopes
+	void phase_3DSSReticle(const ref_rt* scene = nullptr); // Redotix99: for 3D Shader Based Scopes
 	void phase_lut();
 	void phase_smaa();
 	void phase_scene_prepare();

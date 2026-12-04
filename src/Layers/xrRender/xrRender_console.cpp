@@ -18,7 +18,7 @@ xr_token fsr3_quality_token[] = {
     {"performance", 3}, {"ultra_performance", 4}, {nullptr, 0}
 };
 u32 ps_r_dlss_preset = 0;
-float ps_r_dlss_sharpness = 0.0f;
+float ps_r_dlss_sharpness = 0.4f;
 int ps_r_upscaler_jitter = 1;
 int ps_r_upscaler_motion = 1;
 int ps_r_upscaler_alpha_motion = 1;

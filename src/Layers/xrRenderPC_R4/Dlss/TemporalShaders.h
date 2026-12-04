@@ -32,7 +32,6 @@ void Reprojection(Fmatrix &result, bool sky, bool jittered);
 void SetMatrix(CBackend &backend, R_constant *constant, const Fmatrix &value);
 void DisplayInputs(CTexture *position, ID3D11ShaderResourceView *position_view, CTexture *heat,
                    ID3D11ShaderResourceView *heat_view);
-void DisplayColor(CTexture *source, ID3D11ShaderResourceView *view);
 ID3D11ShaderResourceView *TextureView(CTexture *source, ID3D11ShaderResourceView *native);
 void Forget(ID3D11DeviceChild *shader);
 } // namespace gra_temporal
