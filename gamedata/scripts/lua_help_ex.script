@@ -6,11 +6,14 @@
         step_particle_distance [10; 100] // max distance at which step particle effects are played, hard cut-off, default 50
         snd_max_distance_multiplier [0.2; 2.0] // multiplier for maximum sound distance before it fade into being inaudbile due to low volume, default 1.0 (base values are configured on a per ogg file basis)
         snd_max_ai_distance_multiplier [0.2; 2.0] // multiplier for maximum distance AI reacts to sounds, default 1.0 (base values are configured on a per ogg file basis)
+        snd_music_next // Skip current music track for the next one
 
         bus_list // Print every shader bus lane with its owner, value, state, counters and the frame a shader last bound it
         bus_get <id> // Print one shader bus lane
         bus_force <id> x y z w // Force a lane to finite values until bus_release, a console debug path, the lua write path still needs the token
         bus_release <id> // Stop forcing the lane, the pending value returns on the next frame
+
+        env_mods_reload // Re-read environment modifiers for the current level from configs\environment\env_mods\<level>.ltx, see docs/env_mods.md
 
         snd_doppler_power [0; 5] // Adjust power of doppler effect
         snd_doppler_smoothing [1; 100] // Adjust smoothness of pitch shifting in doppler effect
@@ -197,6 +200,7 @@
         void iterate_objects(function(se_obj))
         void iterate_level_objects_of_clsid(number script_clsid, function(se_obj)) -- walks actor's current-level CSE registry filtered by m_script_clsid; functor returns true to stop early; must not release the currently iterated entity
         void force_update() -- forces an immediate alife scheduled update cycle
+        number objects_per_update() -- current scheduled-update object budget, as last set by set_objects_per_update (initially alife.ltx [alife] objects_per_update)
         cse_abstract create_on_level(string section, string level_name, Fvector position, number level_vertex_id = nil) -- create(section, position, lvid, gvid) with the ids derived: exact on the current level; elsewhere the level's nearest game vertex and level_vertex_id or that vertex's own level vertex, re-snapped to position when the level loads; nil (logged) when the level is not in the game graph
     }
 
@@ -204,6 +208,7 @@
         Fvector2 world2ui(Fvector pos, bool hud = false, bool allow_offscreen = false)
         Fvector world2ui_with_depth(Fvector pos, bool hud = false, bool allow_offscreen = false) // x and y are screen coordinates, z is the post projection w, negative behind the camera and its magnitude is the view distance in metres
         table world2ui_many(table positions, bool hud, bool allow_offscreen) // projects an array of Fvector in one call, result[i] is the world2ui_with_depth vector for positions[i], stops at the first missing or non vector entry, empty table if the argument is not a table
+        table level_names() // names of the levels in play: game.ltx [levels] entries minus spawn_overlays.ltx [level_cut], sorted; works in the main menu, same list in game
         function ui2world(Fvector2 pos) -> Fvector result, u16 object_id
         function ui2world_offscreen(Fvector2 pos) -> Fvector result, u16 object_id
         change_game_news_show_time(CUIWindow* UIWindow, float show_time)
@@ -255,6 +260,10 @@
         property dest_game_vertex_id    // u16
         property dest_level_vertex_id   // u32
         property dest_position          // Fvector
+    }
+
+    class cse_alife_trader_abstract {
+        function set_character_display_name(string)
     }
 
     // game_graph()
@@ -328,6 +337,12 @@
 		bool GetSnapNoDelay() Get the status of "SnapNoDelay"
 		void SetSnapNoDelay() Enable: progress visual displays progress position instantly. No longer progressively increase/descrease until meeting the new position.
 		void SnapProgressPos() Snap progress visual to current progress position.
+    }
+
+    class CUITextWnd {
+        float GetTextWidth(bool per_line)
+        float GetTextHeight(bool per_line)
+        Fvector2 GetTextSize(bool per_line_width, bool per_line_height)
     }
 
     class CUIStatic {
@@ -470,6 +485,9 @@
     class render_device {
         // Switch the pause, with sound emitters and without hint on screen
         void pause_ex(bool state)
+        // CamAttached FOV in degrees (default 83). Global, restore when done.
+        void set_cam_attached_fov(float fov)
+        float get_cam_attached_fov()
     }
 
     class particles_object {
@@ -583,6 +601,7 @@
         float get_weather_weight()
         void set_weather_weight(float)
         void set_weather_smooth(string)
+        void set_rain_wetness(float) // 0 to 1, read with level.rain_wetness()
 
         // Camera, position is x,y,z vector, direction is head,pitch,roll vector in RADIANS
         void set_cam_custom_position_direction(Fvector position, Fvector direction, int smoothing, bool hudDraw, bool hudAffect)
@@ -852,7 +871,33 @@
         eStateAttackCamp             = 262160,
         eStateAttack_MoveToHomePoint = 262165,
         eStateAttack_Attack_On_Run   = 262169,
-        eStateCustom                 = 1073741824
+        eStateCustom                 = 1073741824,
+        eStateAttack_Psy             = 262164,
+        eStatePanic                  = 524288,
+        eStateHitted                 = 1048576,
+        eStateThreaten               = 16777216,
+        eStateBurerAttack_Tele       = 1074003974,
+        eStateBurerAttack_Gravi      = 1074003975,
+        eStateBurerAttack_RunAround  = 1074003976,
+        eStateBurerAttack_FaceEnemy  = 1074003977,
+        eStateBurerAttack_Melee      = 1074003978,
+        eStateBurerAttack_Shield     = 1074003979,
+        eStateBurerAttack_AntiAim    = 1074003980
+    }
+
+    // MonsterMovementInfo.path_capturer values (ControlCom::EControlType); custom1 is the controller psi tube
+    enum monster_path_capturer {
+        none             = -1,
+        sequencer        = 4,
+        triple_animation = 5,
+        jump             = 6,
+        rotation_jump    = 7,
+        run_attack       = 8,
+        threaten         = 9,
+        melee_jump       = 10,
+        custom1          = 16,
+        critical_wound   = 17,
+        anti_aim         = 18
     }
     
     // slot ids, the same numbers move_to_slot and active_slot use, read as inventory.knife
@@ -879,7 +924,36 @@
         last,       // highest valid slot id in this build, backpack without the extra slots
     }
 
+    // get_monster_jump_flags bits (SControlJumpData::EFlags), the two the leap variant reads
+    enum monster_jump_flags {
+        ePrepareSkip = 2,
+        eUseAutoAim  = 256
+    }
+
+    // get_chimera_attack_phase values (ChimeraAttackState::enum_state)
+    enum chimera_attack_phase {
+        state_undefined    = 0,
+        state_rotate       = 1,
+        state_prepare_jump = 2
+    }
+
+    // get_visibility_state values (CAI_Bloodsucker::visibility_t); the vanilla bloodsucker cloak read
+    enum bloodsucker_visibility {
+        unset              = -1,
+        no_visibility      = 0,
+        partial_visibility = 1,
+        full_visibility    = 2
+    }
+
+    // get_poltergeist_subtype values
+    enum poltergeist_subtype {
+        none  = 0,
+        flame = 1,
+        tele  = 2
+    }
+
     class game_object {
+        float get_launch_speed()
 		// Class casting
 		function cast_Knife()
 		function cast_Binoculars() // CWeaponBinoculars, nil when the object is not a pair of binoculars
@@ -940,6 +1014,7 @@
         // CBaseMonster - FSM memory readers. Report what the monster currently believes, distinct from live ground truth off the enemy game_object.
         MonsterEnemyInfo get_monster_enemy_info() // The EnemyMan record: enemy game_object (nil when none), last-seen position and vertex (the monster's cached belief, diverges from the live object while the enemy is unseen), time_last_seen (ms), enemies_count (remembered, not live-visible), my_vertex_enemy_last_seen + enemy_vertex_enemy_last_seen. Empty record on a non-monster.
         MonsterHomeInfo get_monster_home_info() // The CMonsterHome record: point (home anchor), radius_min/mid/max, aggressive, has_home, at_home. has_home false = no home set. Empty record on a non-monster.
+        MonsterMovementInfo get_monster_movement_info() // The CControl_Manager movement record, for slow/stuck diagnosis: velocity_current (applied AI speed), velocity_target (speed the active state asked for), real_velocity (physics XZ translation in the going direction), path_completed (reached the path end, arrived and correctly idle), path_actual (path is current/valid, false = rebuilding or target unreachable), path_capturer (the component holding the path, read against monster_path_capturer: a leap, charge, roar, rear strike, tube, flinch, anti-aim or standalone animation; none while the path builder drives. A chimera holds the path with its jump component while it circles and winds up too, read get_chimera_attack_phase alongside). Empty record on a non-monster.
         // get_monster_hit_info gains .position (last hit world pos) + .count (remembered hits); get_sound_info gains .type (TSoundDangerValue) + .count (remembered sounds).
         
         // CBaseMonster - rear-strike lever. Default = exact vanilla; not serialized, re-apply on net_spawn.
@@ -948,6 +1023,11 @@
         // CBaseMonster - FSM and combat-state readers. All return -1 / false on a non-monster object.
         number get_monster_state() // Deepest resolved FSM state id (EMonsterState) via StateMan->get_state_type(): recurses into the current substate, so an attacking monster reports the substate it runs (e.g. Attack_Run, Attack_Melee), not just eStateAttack. eStateUnknown while no state is active.
         bool is_monster_jumping() // True while a jump control is active on the monster.
+        number get_monster_jump_flags() // The active jump's flag mask (SControlJumpData::EFlags), 0 when not jumping. Test the discriminating bits to name the leap variant: bit 2 (ePrepareSkip) = sudden vs telegraphed wind-up, bit 256 (eUseAutoAim) = steered glide vs straight. Gated on is_monster_jumping so stale flags never leak.
+        bool get_burer_shield_active() // Burer only. True while the telekinetic shield is up (blocks incoming hits). A read; false on a non-burer.
+        number get_chimera_attack_phase() // Chimera/lurker only. The monolithic attack brain's phase: 0 undefined, 1 rotate (circling the point behind the enemy), 2 prepare_jump (winding up to leap); 0 outside combat or on a non-chimera. The only read into the chimera combat state - get_monster_state reports only eStateAttack for it. Constants: chimera_attack_phase.
+        bool get_poltergeist_hidden() // Poltergeist only. True while it holds its invisible state; false on a non-poltergeist.
+        number get_poltergeist_subtype() // Poltergeist only. Attack subtype (poltergeist_subtype): 1 flame, 2 telekinesis, 0 neither or non-poltergeist. Set once per the section's type.
         number get_monster_rank() // m_rank integer (Rank()).
         bool ability_invisibility() // Per-species class flags, hints only - NOT the live capability envelope: a species can report false yet execute the maneuver through a registered component (a dog reports can_jump false and still jumps). The try_* invoke booleans below are the authoritative capability read.
         bool ability_can_drag()
@@ -982,6 +1062,8 @@
         void set_monster_aura_params(string aura_name, float linear, float quadratic, float max_power, float max_distance) // One monster aura by name: psy, radiation, fire or base. Writes the falloff pair, power cap and range the aura's calculate() reads live. Error log on an unknown name.
         void set_bloodsucker_vis_timing(float min_delay_ms) // Bloodsucker only. The minimum delay between visibility-state changes (the predator flicker pacing).
         void set_monster_turn_factor(float factor) // The monster's base-path heading-turn speed multiplier (CControlDirectionBase::update_frame): it re-faces a moving target faster on the ground. 1 = vanilla, <= 0 keeps the current value. The jump control's in-flight alignment is untouched.
+        void set_monster_dest(Fvector position) // Override the monster's movement destination: the active state's mover walks the body to this world point each tick instead of its own target, re-asserted in CControlPathBuilderBase::update_target_point, the node resolved from the position. Single controller, no mob_capture. Caller restricts this to continuous-chase states (chimera attack) - a state that transitions on arriving at its own target desyncs under the override. Stays set until clear_monster_dest.
+        void clear_monster_dest() // Drop the destination override; the monster's own state resumes driving the mover. Default (never set) = vanilla.
 
 
         // CBaseMonster - maneuver invokes. Lua commands a control component; the engine executes it.
@@ -1235,6 +1317,11 @@
     }
 
     class CWeapon : CGameObject {
+        function GetSilencerName()
+        function SetSilencerName(string section) // An attached suppressor can be changed within weapon_on_net_spawn.
+        function SetSilencerBoneHidden(bool hidden)
+        function IsSilencerBoneHidden()
+        function Set_mFirePointSilencer(Fvector position)
         // Return RPM in actual RPM value like in configs
         function RealRPM()
         function ModeRealRPM()
@@ -1493,6 +1580,7 @@
         function set_scale(number, number, number);
         function set_scale(number);
         function get_scale();
+        number get_scale_val() // Arithmetic mean of the three scale components.
         function get_transform();
         function get_center();
 
@@ -1534,6 +1622,7 @@
         function set_name();
         function get_name();
         function play_motion(string, boolean, number);
+        string get_current_motion() // Active motion name, or nil when the current model has no matching cycle.
 
         -- Script 3D UI
         function set_ui(string);

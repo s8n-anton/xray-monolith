@@ -78,9 +78,21 @@ void xrServer::SendConnectionData(IClient* _CL)
 	xrClientData* CL = (xrClientData*)_CL;
 	NET_Packet P;
 	// Replicate current entities on to this client
-	xrS_entities::iterator I = entities.begin(), E = entities.end();
-	for (; I != E; ++I) I->second->net_Processed = FALSE;
-	for (I = entities.begin(); I != E; ++I) Perform_connect_spawn(I->second, CL, P);
+	xr_vector<u16> ids;
+	ids.reserve(entities.size());
+	for (const auto& entry : entities)
+	{
+		entry.second->net_Processed = FALSE;
+		ids.push_back(entry.first);
+	}
+
+	// Start at actor ID 0. Perform_connect_spawn also visits each parent before its child.
+	std::sort(ids.begin(), ids.end());
+	for (u16 id : ids)
+	{
+		if (CSE_Abstract* entity = ID_to_entity(id))
+			Perform_connect_spawn(entity, CL, P);
+	}
 
 	// Start to send server logo and rules
 	SendServerInfoToClient(CL->ID);

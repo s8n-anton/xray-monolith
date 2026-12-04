@@ -386,6 +386,12 @@ float rain_wetness()
 	return (g_pGamePersistent->Environment().wetness_factor);
 }
 
+void set_rain_wetness(float val)
+{
+	clamp(val, 0.f, 1.f);
+	g_pGamePersistent->Environment().wetness_factor = val;
+}
+
 float rain_hemi()
 {
 	CEffect_Rain* rain = g_pGamePersistent->pEnvironment->eff_Rain;
@@ -1441,7 +1447,7 @@ void set_weather_value_numric(LPCSTR name, float val)
 	else if (0 == xr_strcmp(name, "bloom_sky_intensity"))
 		E.bloom_sky_intensity = val;
 	else
-		Msg("~xrGame\level_script.cpp (set_weather_value_numric) | [%s] is not a valid numric weather parameter to set", name);
+		Msg("~xrGame\\level_script.cpp (set_weather_value_numric) | [%s] is not a valid numric weather parameter to set", name);
 }
 
 Fvector3 get_weather_value_vector(LPCSTR name)
@@ -1497,7 +1503,7 @@ void set_weather_value_vector(LPCSTR name, float x, float y, float z, float w = 
 	else if (0 == xr_strcmp(name, "hemisphere_color"))
 		E.hemi_color.set(x, y, z, w);
 	else
-		Msg("~xrGame\level_script.cpp (set_weather_value_vector) | [%s] is not a valid vector weather parameter to set", name);
+		Msg("~xrGame\\level_script.cpp (set_weather_value_vector) | [%s] is not a valid vector weather parameter to set", name);
 }
 
 LPCSTR get_weather_value_string(LPCSTR name)
@@ -1556,7 +1562,7 @@ void set_weather_value_string(LPCSTR name, LPCSTR newval)
 		E.env_ambient = environment()->AppendEnvAmb(newval);
 	}
 	else
-		Msg("~xrGame\level_script.cpp (set_weather_value_string) | [%s] is not a valid string weather parameter to set", name);
+		Msg("~xrGame\\level_script.cpp (set_weather_value_string) | [%s] is not a valid string weather parameter to set", name);
 }
 
 void pause_weather(bool b_pause)
@@ -1591,7 +1597,7 @@ void boost_weather_value(LPCSTR name, float value)
 	else if (0 == xr_strcmp(name, "sun_color"))
 		environment()->env_boost.sun_color = value;
 	else
-		Msg("~xrGame\level_script.cpp (boost_weather_value)| [%s] is not a valid weather parameter to boost", name);
+		Msg("~xrGame\\level_script.cpp (boost_weather_value)| [%s] is not a valid weather parameter to boost", name);
 }
 
 void boost_weather_reset()
@@ -1725,6 +1731,15 @@ u32 PlayHudMotion(u8 hand, LPCSTR itm_name, LPCSTR anm_name, bool bMixIn = true,
 void StopHudMotion()
 {
 	g_player_hud->StopScriptAnim();
+}
+
+void SetHudMotionLock(float target, float time)
+{
+	if (!g_player_hud)
+		return;
+
+	g_player_hud->script_anim_lock_camera_target = clampr(target, 0.f, 1.f);
+	g_player_hud->script_anim_lock_camera_time = time;
 }
 
 float MotionLength(LPCSTR section, LPCSTR name, float speed)
@@ -1922,6 +1937,17 @@ const Fvector2 world2ui(Fvector pos, bool hud = false, bool allow_offscreen = fa
 	return table;
 }
 
+#include "spawn_overlays.h"
+
+::luabind::object game_level_names()
+{
+	::luabind::object table = ::luabind::newtable(ai().script_engine().lua());
+	int index = 0;
+	for (const shared_str& name : spawn_overlays::level_names())
+		table[++index] = *name;
+	return table;
+}
+
 // demonized: unproject ui coordinates (ie mouse cursor coordinates) to world coordinates
 // returns position and underlying object id if found. If there is no object, obj_id will be 65535
 void ui2world(Fvector2 pos, bool allow_offscreen, Fvector& res, u16& obj_id)
@@ -2076,7 +2102,7 @@ enum ETraceTarget {
 
 static SPickParam* get_pick(ETraceTarget tt)
 {
-	R_ASSERT(tt >= 0, tt < TT_MAX);
+	R_ASSERT(tt >= 0 && tt < TT_MAX);
 
 	const attachable_hud_item* item = NULL;
 	switch (tt)
@@ -2773,6 +2799,7 @@ void CLevel::script_register(lua_State* L)
 			def("vertex_in_direction", vertex_in_direction),
 			def("rain_factor", rain_factor),
 			def("rain_wetness", rain_wetness),
+			def("set_rain_wetness", set_rain_wetness),
 			def("rain_hemi", rain_hemi),
 			def("patrol_path_exists", patrol_path_exists),
 			def("vertex_position", vertex_position),
@@ -3040,6 +3067,7 @@ void CLevel::script_register(lua_State* L)
 		def("get_resolutions", &vid_modes_string),
 		def("play_hud_motion", PlayHudMotion),
 		def("stop_hud_motion", StopHudMotion),
+		def("set_hud_motion_lock", SetHudMotionLock),
 		def("get_motion_length", MotionLength),
 		def("hud_motion_allowed", AllowHudMotion),
 		def("motion_exists", MotionExists),
@@ -3060,6 +3088,7 @@ void CLevel::script_register(lua_State* L)
 		def("world2ui", world2ui),
 		def("world2ui_with_depth", world2ui_with_depth),
 		def("world2ui_many", world2ui_many),
+		def("level_names", game_level_names),
 		def("ui2world", (void (*)(Fvector2, Fvector&, u16&))&ui2world, pure_out_value<2>() + pure_out_value<3>()),
 		def("ui2world", (void (*)(Fvector&, Fvector&, u16&))&ui2world, pure_out_value<2>() + pure_out_value<3>()),
 		def("ui2world_offscreen", (void (*)(Fvector2, Fvector&, u16&))& ui2world_offscreen, pure_out_value<2>() + pure_out_value<3>()),

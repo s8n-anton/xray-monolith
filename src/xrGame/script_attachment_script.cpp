@@ -47,6 +47,7 @@ void script_attachment::script_register(lua_State* L)
 		.def("set_scale", (void (script_attachment::*)(float, float, float)) &script_attachment::SetScale)
 		.def("set_scale", (void (script_attachment::*)(float)) &script_attachment::SetScale)
 		.def("get_scale", &script_attachment::GetScale)
+		.def("get_scale_val", &script_attachment::GetScaleVal)
 		.def("get_transform", &script_attachment::GetTransform)
 		.def("get_center", &script_attachment::GetCenter)
 
@@ -88,6 +89,7 @@ void script_attachment::script_register(lua_State* L)
 		.def("set_name", &script_attachment::SetName)
 		.def("get_name", &script_attachment::GetName)
 		.def("play_motion", &script_attachment::PlayMotion)
+		.def("get_current_motion", &script_attachment::CurrentMotion)
 		
 		//Script 3D UI
 		.def("set_ui", &script_attachment::SetScriptUI)
