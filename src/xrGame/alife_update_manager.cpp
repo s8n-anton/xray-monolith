@@ -99,22 +99,25 @@ void CALifeUpdateManager::update_switch()
 	STOP_PROFILE
 }
 
-void CALifeUpdateManager::update_scheduled(bool init_ef)
+void CALifeUpdateManager::update_scheduled(bool init_ef, u64 deadline)
 {
 	if (init_ef)
 		init_ef_storage();
 
 	START_PROFILE("ALife/scheduled")
 		;
-		scheduled().update();
+		scheduled().update(deadline);
 	STOP_PROFILE
 }
 
 void CALifeUpdateManager::update()
 {
 	PROF_EVENT("AI: A-Life Update");
+	// Keep the switch scan's existing share. The offline updates use the time that remains.
+	const u64 budget_ticks = u64(m_process_budget_us) * CPU::qpc_freq / 1000000;
+	const u64 deadline = budget_ticks && Device.dwPrecacheFrame == 0 ? CPU::QPC() + budget_ticks : 0;
 	update_switch();
-	update_scheduled(false);
+	update_scheduled(false, deadline);
 }
 
 void CALifeUpdateManager::shedule_Update(u32 dt)
@@ -144,6 +147,7 @@ void CALifeUpdateManager::shedule_Update(u32 dt)
 
 void CALifeUpdateManager::set_process_time(int microseconds)
 {
+	m_process_budget_us = _max(microseconds, 0);
 	// process_time is in microseconds; the switch scan compares seconds
 	graph().set_process_time(float(microseconds) * (1.f - update_monster_factor()) / 1000000.f);
 }

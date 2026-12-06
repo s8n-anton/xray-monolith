@@ -25,6 +25,7 @@ class CALifeUpdateManager :
 {
 private:
 	bool m_first_time;
+	int m_process_budget_us = 0;
 
 protected:
 	u64 m_max_process_time;
@@ -48,7 +49,7 @@ public:
 	virtual void shedule_Update(u32 dt);
 	virtual bool shedule_Needed() { return true; };
 	void update_switch();
-	void update_scheduled(bool init_ef = true);
+	void update_scheduled(bool init_ef = true, u64 deadline = 0);
 	void load(LPCSTR game_name = 0, bool no_assert = false, bool new_only = false);
 	bool load_game(LPCSTR game_name, bool no_assert = false);
 	IC float update_monster_factor() const;
