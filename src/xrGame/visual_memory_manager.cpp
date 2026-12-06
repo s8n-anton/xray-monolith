@@ -74,20 +74,53 @@ struct CVisibleObjectPredicate
 	}
 };
 
-struct CNotYetVisibleObjectPredicate
+namespace
 {
-	const CGameObject* m_game_object;
-
-	IC CNotYetVisibleObjectPredicate(const CGameObject* game_object)
+template <typename Objects, typename Indices>
+auto find_indexed_object(Objects& objects, Indices& indices, u16 id, size_t limit)
+{
+	auto entry = indices.find(id);
+	if (entry != indices.end())
 	{
-		m_game_object = game_object;
+		const auto index = entry->second;
+		if (index < objects.size() && objects[index].m_object && objects[index].m_object->ID() == id)
+			return objects.begin() + index;
+		indices.erase(entry);
 	}
 
-	IC bool operator()(const CNotYetVisibleObject& object) const
+	const auto found = std::find_if(objects.begin(), objects.end(), [id](const auto& value) {
+		return value.m_object && value.m_object->ID() == id;
+	});
+	if (found != objects.end())
 	{
-		return (object.m_object->ID() == m_game_object->ID());
+		if (indices.size() >= limit)
+			indices.clear();
+		indices.emplace(id, u32(found - objects.begin()));
 	}
-};
+	return found;
+}
+}
+
+CVisualMemoryManager::VISIBLES::const_iterator CVisualMemoryManager::find_visible_by_id(u16 id) const
+{
+	xrSRWLockGuard lock(m_object_indices_lock);
+	return find_indexed_object(static_cast<const VISIBLES&>(*m_objects), m_visible_indices, id,
+		std::max<size_t>(32, m_objects->size() * 2));
+}
+
+CVisualMemoryManager::VISIBLES::iterator CVisualMemoryManager::find_visible_by_id(u16 id)
+{
+	xrSRWLockGuard lock(m_object_indices_lock);
+	return find_indexed_object(*m_objects, m_visible_indices, id,
+		std::max<size_t>(32, m_objects->size() * 2));
+}
+
+CVisualMemoryManager::NOT_YET_VISIBLES::iterator CVisualMemoryManager::find_pending_by_id(u16 id)
+{
+	xrSRWLockGuard lock(m_object_indices_lock);
+	return find_indexed_object(m_not_yet_visible_objects, m_pending_indices, id,
+		std::max<size_t>(32, m_not_yet_visible_objects.size() * 2));
+}
 
 CVisualMemoryManager::CVisualMemoryManager(CCustomMonster* object)
 {
@@ -192,7 +225,7 @@ IC const CVisionParameters& CVisualMemoryManager::current_state() const
 
 u32 CVisualMemoryManager::visible_object_time_last_seen(const CObject* object) const
 {
-	VISIBLES::iterator I = std::find(m_objects->begin(), m_objects->end(), object_id(object));
+	VISIBLES::const_iterator I = find_visible_by_id(object_id(object));
 	if (I != m_objects->end())
 		return (I->m_level_time);
 	else
@@ -204,7 +237,7 @@ u32 CVisualMemoryManager::memory_time(const CObject* object) const
 	if (!m_objects || !object)
 		return 0;
 
-	VISIBLES::const_iterator I = std::find(m_objects->begin(), m_objects->end(), object_id(object));
+	VISIBLES::const_iterator I = find_visible_by_id(object_id(object));
 	if (I != m_objects->end())
 		return (I->m_level_time);
 	else
@@ -216,7 +249,7 @@ Fvector CVisualMemoryManager::memory_position(const CObject* object) const
 	if (!m_objects || !object)
 		return Fvector().set(0.f, 0.f, 0.f);
 
-	VISIBLES::const_iterator I = std::find(m_objects->begin(), m_objects->end(), object_id(object));
+	VISIBLES::const_iterator I = find_visible_by_id(object_id(object));
 	if (I != m_objects->end())
 		return (I->m_object_params.m_position);
 	else
@@ -236,7 +269,7 @@ bool CVisualMemoryManager::visible_right_now(const CGameObject* game_object) con
 		return false;
 	}
 
-	VISIBLES::const_iterator I = std::find(objects().begin(), objects().end(), object_id(game_object));
+	VISIBLES::const_iterator I = find_visible_by_id(game_object->ID());
 	if ((objects().end() == I))
 		return (false);
 
@@ -262,13 +295,13 @@ bool CVisualMemoryManager::visible_now(const CGameObject* game_object) const
 		return false;
 	}
 
-	VISIBLES::const_iterator I = std::find(objects().begin(), objects().end(), object_id(game_object));
+	VISIBLES::const_iterator I = find_visible_by_id(game_object->ID());
 	return ((objects().end() != I) && (*I).visible(mask()));
 }
 
 void CVisualMemoryManager::enable(const CObject* object, bool enable)
 {
-	VISIBLES::iterator J = std::find(m_objects->begin(), m_objects->end(), object_id(object));
+	VISIBLES::iterator J = find_visible_by_id(object_id(object));
 	if (J == m_objects->end())
 		return;
 	(*J).m_enabled = enable;
@@ -405,11 +438,7 @@ float CVisualMemoryManager::get_visible_value(const CGameObject* game_object, fl
 CNotYetVisibleObject* CVisualMemoryManager::not_yet_visible_object(const CGameObject* game_object)
 {
 	START_PROFILE("Memory Manager/visuals/not_yet_visible_object")
-		xr_vector<CNotYetVisibleObject>::iterator I = std::find_if(
-			m_not_yet_visible_objects.begin(),
-			m_not_yet_visible_objects.end(),
-			CNotYetVisibleObjectPredicate(game_object)
-		);
+		xr_vector<CNotYetVisibleObject>::iterator I = find_pending_by_id(game_object->ID());
 		if (I == m_not_yet_visible_objects.end())
 			return (0);
 		return (&*I);
@@ -418,11 +447,7 @@ CNotYetVisibleObject* CVisualMemoryManager::not_yet_visible_object(const CGameOb
 
 void CVisualMemoryManager::add_not_yet_visible_object(const CNotYetVisibleObject& not_yet_visible_object)
 {
-    xr_vector<CNotYetVisibleObject>::iterator I = std::find_if(
-        m_not_yet_visible_objects.begin(),
-        m_not_yet_visible_objects.end(),
-        CNotYetVisibleObjectPredicate(not_yet_visible_object.m_object)
-    );
+    xr_vector<CNotYetVisibleObject>::iterator I = find_pending_by_id(not_yet_visible_object.m_object->ID());
     if (I == m_not_yet_visible_objects.end())
         m_not_yet_visible_objects.push_back(not_yet_visible_object);
 }
@@ -540,7 +565,7 @@ void CVisualMemoryManager::add_visible_object(const CObject* object, float time_
 
 	//	START_PROFILE("Memory Manager/visuals/update/add_visibles/find_object_by_id")
 	self = m_object;
-	J = std::find(m_objects->begin(), m_objects->end(), object_id(game_object));
+	J = find_visible_by_id(object_id(game_object));
 	//	STOP_PROFILE
 
 	//	START_PROFILE("Memory Manager/visuals/update/add_visibles/fill")
@@ -588,8 +613,7 @@ void CVisualMemoryManager::add_visible_object(const CVisibleObject visible_objec
 	}
 
 	VERIFY(m_objects);
-	xr_vector<CVisibleObject>::iterator J = std::find(m_objects->begin(), m_objects->end(),
-	                                                  object_id(visible_object.m_object));
+	xr_vector<CVisibleObject>::iterator J = find_visible_by_id(object_id(visible_object.m_object));
 	if (m_objects->end() != J)
 		*J = visible_object;
 	else if (m_max_object_count <= m_objects->size())
@@ -707,7 +731,8 @@ CVisibleObject* CVisualMemoryManager::visible_object(const CGameObject* game_obj
     if (!m_objects)
         return nullptr;
 
-	VISIBLES::iterator I = std::find_if(m_objects->begin(), m_objects->end(), CVisibleObjectPredicateEx(game_object));
+	VISIBLES::iterator I = game_object ? find_visible_by_id(game_object->ID()) :
+		std::find_if(m_objects->begin(), m_objects->end(), CVisibleObjectPredicateEx(nullptr));
 	if (I == m_objects->end())
 		return (0);
 	return (&*I);
@@ -813,11 +838,7 @@ void CVisualMemoryManager::update(float time_delta)
 
 		if (m_object && g_actor && m_object->is_relation_enemy(Actor()))
 		{
-			xr_vector<CNotYetVisibleObject>::iterator I = std::find_if(
-				m_not_yet_visible_objects.begin(),
-				m_not_yet_visible_objects.end(),
-				CNotYetVisibleObjectPredicate(Actor())
-			);
+			xr_vector<CNotYetVisibleObject>::iterator I = find_pending_by_id(Actor()->ID());
 			if (I != m_not_yet_visible_objects.end())
 			{
 				SetActorVisibility(
