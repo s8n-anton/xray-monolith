@@ -11,6 +11,8 @@ private:
 		u32 dwTimeForExecute;
 		u32 dwTimeOfLastExecute;
 		ISheduled* Object;
+		u32 update_cost_us = 0;
+		u8 budget_deferrals = 0;
 
 		IC bool operator <(Item& I)
 		{

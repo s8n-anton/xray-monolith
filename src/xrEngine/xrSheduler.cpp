@@ -337,17 +337,21 @@ void CSheduler::ProcessStep()
 	u32 ItemsCount = Items.size();
 	float target = psShedulerTarget;
 
-    u32 batchSize = g_pGameLevel && g_pGameLevel->schedulerFlush ? 65536 : SchedulerBatchSize;
+	const bool flush = g_pGameLevel && g_pGameLevel->schedulerFlush;
+	const bool budgeted = !flush && Device.dwPrecacheFrame == 0 && CPU::qpc_freq;
+	const u32 batchSize = flush ? 65536 : SchedulerBatchSize;
 
 	{
 		xrSRWLockGuard g(ItemsLock);
+		bool collected = false;
 		while (!Items.empty() && Top().dwTimeForExecute < dwTime && ItemsBatch.size() < batchSize)
 		{
 			// Optional: Also stop collecting if we are already out of time
 			// (Prevents grabbing items we won't even touch)
-			if (Device.dwPrecacheFrame == 0 && CPU::QPC() > cycles_limit)
+			if (budgeted && collected && CPU::QPC() >= cycles_limit)
 				break;
 
+			collected = true;
 			// Add item to batch
 			Item& T = Top();
 			if (T.Object && T.Object->shedule_Needed())
@@ -368,6 +372,7 @@ void CSheduler::ProcessStep()
 	static xr_vector<Item> ItemsProcessed;
 	ItemsProcessed.clear();
 	int i = 0;
+	u32 updated = 0;
 	{
 		for (i = 0; i < ItemsBatch.size(); ++i)
 		{
@@ -375,8 +380,9 @@ void CSheduler::ProcessStep()
 			if (m_bTerminating)
 				break;
 
-			// Stop if really underestimated the cost of batch, check every 8th item
-			if ((i % 8) == 0 && Device.dwPrecacheFrame == 0 && CPU::QPC() > cycles_limit)
+			// Check the deadline between callbacks. A callback already in progress runs to completion.
+			const u64 now = budgeted ? CPU::QPC() : 0;
+			if (budgeted && updated && now >= cycles_limit)
 			{
 				psShedulerTarget += psShedulerReaction * 1.5f;
 				break;
@@ -385,6 +391,15 @@ void CSheduler::ProcessStep()
 			Item& T = ItemsBatch[i];
 			if (!T.Object)
 				continue;
+
+			constexpr u8 max_budget_deferrals = 8;
+			if (budgeted && updated && T.budget_deferrals < max_budget_deferrals &&
+				u64(T.update_cost_us) * CPU::qpc_freq / 1000000 > cycles_limit - now)
+			{
+				++T.budget_deferrals;
+				ItemsProcessed.push_back(std::move(T));
+				continue;
+			}
 			m_current_step_obj = T.Object;
 
 			// Update
@@ -397,7 +412,10 @@ void CSheduler::ProcessStep()
 			u32 dwUpdate = dwMin + iFloor(float(dwMax - dwMin) * scale);
 			clamp(dwUpdate, u32(_max(dwMin, u32(20))), dwMax);
 
+			const u64 started = budgeted ? CPU::QPC() : 0;
 			T.Object->shedule_Update(clampr(Elapsed, u32(1), u32(_max(u32(T.Object->shedule.t_max), u32(1000)))));
+
+			++updated;
 
 			// Fill item structure
 			Item TNext;
@@ -405,6 +423,12 @@ void CSheduler::ProcessStep()
 			TNext.dwTimeOfLastExecute = dwTime;
 			TNext.Object = T.Object;
 			TNext.scheduled_name = T.Object->shedule_Name();
+			TNext.update_cost_us = T.update_cost_us;
+			if (budgeted)
+			{
+				const u32 cost = u32(std::min<u64>((CPU::QPC() - started) * 1000000 / CPU::qpc_freq, u32(-1)));
+				TNext.update_cost_us = T.update_cost_us ? u32((7ull * T.update_cost_us + cost) / 8) : cost;
+			}
 			ItemsProcessed.push_back(std::move(TNext));
 
 			m_current_step_obj = NULL;
@@ -421,7 +445,7 @@ void CSheduler::ProcessStep()
 			psShedulerTarget,
 			ItemsCount,
 			ItemsBatch.size(),
-			i);
+			updated);
 	
 	// Reinsertion
 	{
@@ -519,7 +543,7 @@ void CSheduler::UpdateDeferred()
 	PROF_EVENT();
 
 	cycles_start = CPU::QPC();
-	cycles_limit = CPU::qpc_freq * u64(iCeil(psShedulerCurrent)) / 1000ull + cycles_start;
+	cycles_limit = u64(double(CPU::qpc_freq) * psShedulerCurrent / 1000.0) + cycles_start;
 
 	// Normal (sheduled)
 	m_processing_now = true;
