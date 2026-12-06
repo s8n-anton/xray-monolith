@@ -42,9 +42,19 @@ float g_bodycam_classic_sway = 1.f;
 float g_bodycam_classic_aim_sensitivity = 1.f;
 float g_bodycam_classic_ads_yaw = 0.f;
 float g_bodycam_classic_ads_pitch = 0.f;
+int g_bodycam_classic_footstep = 0;
+float g_bodycam_classic_footstep_strength = 0.65f;
+float g_bodycam_classic_footstep_ads = 0.35f;
+int g_bodycam_classic_sprint = 0;
+float g_bodycam_classic_sprint_lower = 1.f;
+float g_bodycam_classic_sprint_bob = 0.65f;
 
 void CActor::cam_Set(EActorCameras style)
 {
+	m_bodycam_svp_elapsed = 0.f;
+	m_first_person_snapshot.aimFrame = m_first_person_snapshot.cameraFrame =
+		m_first_person_snapshot.hudFrame = Device.dwFrame - 2;
+	m_first_person_snapshot.hudUpdatedFrame = Device.dwFrame - 2;
 	CCameraBase* old_cam = cam_Active();
 	cam_active = style;
 	old_cam->OnDeactivate();
@@ -507,6 +517,7 @@ void set_under_fire_lens(float world, float hands)
 
 void CActor::cam_Update(float dt, float fFOV)
 {
+	m_bodycam_footstep_offset.set(0.f, 0.f, 0.f);
 	if (m_holder) return;
 
 	// HUD FOV Update
@@ -746,23 +757,41 @@ void CActor::cam_Update(float dt, float fFOV)
 		Level().Cameras().UpdateFromCamera(C);
 		if (eacFirstEye != cam_active || Level().Cameras().GetCamEffector(cefDemo))
 			return;
+		auto& snapshot = m_first_person_snapshot;
+		snapshot.aimFrame = Device.dwFrame;
+		snapshot.aim.set(C->Right(), C->vNormal, C->vDirection, C->vPosition);
 		const bool scope_active = Device.m_SecondViewport.IsSVPActive();
+		const bool pip_ads = Device.IsTruePipAdsActive();
+		const bool legacy_scope = scope_active && !pip_ads;
 		extern int g_svp_world_cam_fx;
-		if (!scope_active || (Device.true_pip_on && g_svp_world_cam_fx))
+		if (!scope_active || (legacy_scope && g_bodycam_classic) || (pip_ads && g_svp_world_cam_fx))
 		{
 			Cameras().ApplyDevice(_viewport_near);
+			if (legacy_scope && Device.m_SecondViewport.IsSVPFrame())
+			{
+				m_bodycam_svp_elapsed += dt;
+				return;
+			}
+			snapshot.cameraFrame = Device.dwFrame;
+			snapshot.base.set(Device.mInvView);
 			if (g_bodycam_classic)
-				UpdateClassicBodycam(*C, dt);
+				UpdateClassicBodycam(*C, dt + m_bodycam_svp_elapsed);
+			m_bodycam_svp_elapsed = 0.f;
+			snapshot.visual.set(Device.mInvView);
 		}
-		else if (Device.true_pip_on)
-			Cameras().ApplyPP();
+		else
+		{
+			m_bodycam_svp_elapsed = 0.f;
+			if (pip_ads)
+				Cameras().ApplyPP();
+		}
 	}
 }
 
 bool CActor::ClassicBodycamAdsAim(Fvector& direction) const
 {
 	if (!g_bodycam_classic || !m_classic_bodycam_ads || cam_active != eacFirstEye ||
-		Device.dwFrame - m_classic_bodycam_frame > 1)
+		Device.dwFrame - m_classic_bodycam_frame > (m_bodycam_svp_elapsed > 0.f ? 2u : 1u))
 		return false;
 	direction = m_classic_bodycam_ads_direction;
 	return true;
@@ -826,7 +855,7 @@ void CActor::ScaleClassicBodycamInput(const CCameraBase& camera, float& yaw, flo
 	const float gain = g_bodycam_classic_aim_sensitivity;
 	if (!g_bodycam_classic || gain == 1.f || cam_active != eacFirstEye || cam_freelook != eflDisabled ||
 		!g_Alive() || (mstate_real & mcClimb) || Device.Paused() ||
-		Device.dwFrame - m_classic_bodycam_frame > 1 || camera.m_Flags.test(CCameraBase::flRelativeLink))
+		Device.dwFrame - m_classic_bodycam_frame > (m_bodycam_svp_elapsed > 0.f ? 2u : 1u) || camera.m_Flags.test(CCameraBase::flRelativeLink))
 		return;
 
 	auto* weapon = smart_cast<CWeapon*>(inventory().ActiveItem());
@@ -878,15 +907,18 @@ void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
 	if (!g_Alive() || cam_freelook != eflDisabled || (mstate_real & mcClimb) || Device.Paused())
 	{
 		m_classic_bodycam.Reset();
+		m_bodycam_footstep.Reset();
 		return;
 	}
 
 	float yaw, pitch;
 	camera.vDirection.getHP(yaw, pitch);
-	const bool consecutive = Device.dwFrame - m_classic_bodycam_frame == 1;
+	const u32 frameGap = Device.dwFrame - m_classic_bodycam_frame;
+	const bool consecutive = frameGap == 1 || (frameGap == 2 && m_bodycam_svp_elapsed > 0.f);
 	if (!consecutive || dt <= 0.f || dt > BodycamReference::kClassicMaxFrameSeconds)
 	{
 		m_classic_bodycam.Reset();
+		m_bodycam_footstep.Reset();
 		m_classic_bodycam_target.set(yaw, pitch);
 		m_classic_bodycam_lag.set(0.f, 0.f);
 	}
@@ -973,11 +1005,118 @@ void CActor::UpdateClassicBodycam(const CCameraBase& camera, float dt)
 	roll.rotateZ(deg2rad(display_roll * g_bodycam_classic_sway));
 	view.mulB_43(roll);
 
+	UpdateBodycamFootstep(yaw, dt, zoom);
+	Device.vCameraPosition.add(m_bodycam_footstep_offset);
 	Device.vCameraRight.set(view.i);
 	Device.vCameraTop.set(view.j);
 	Device.vCameraDirection.set(view.k);
 	Device.mView.build_camera_dir(Device.vCameraPosition, Device.vCameraDirection, Device.vCameraTop);
 	Device.mInvView.invert(Device.mView);
+}
+
+void CActor::UpdateBodycamFootstep(float yaw, float dt, float adsBlend)
+{
+	if (!g_bodycam_classic_footstep || g_bodycam_classic_footstep_strength <= 0.f || dt <= 0.f)
+	{
+		m_bodycam_footstep.Reset();
+		return;
+	}
+
+	const auto& velocity = character_physics_support()->movement()->GetVelocity();
+	Fvector forward, right;
+	forward.setHP(yaw, 0.f);
+	right.set(forward.z, 0.f, -forward.x);
+
+	BodycamReference::FootstepCameraInput step;
+	step.dt = dt;
+	step.speed = std::hypot(velocity.x, velocity.z);
+	step.forward = velocity.dotproduct(forward);
+	step.right = velocity.dotproduct(right);
+	step.sprinting = (mstate_real & mcSprint) != 0;
+	step.grounded = is_on_ground();
+	float phase, stride;
+	if ((mstate_real & mcAnyMove) && get_stride_phase(phase, stride))
+		step.footPhase = phase;
+	const float scale = g_bodycam_classic_footstep_strength *
+		_lerp(1.f, g_bodycam_classic_footstep_ads, std::clamp(adsBlend, 0.f, 1.f));
+	step.bobScale = step.postureScale = step.lungeScale = scale;
+	const auto& offset = m_bodycam_footstep.Update(step).offset;
+	m_bodycam_footstep_offset.mad(right, float(offset[0]));
+	m_bodycam_footstep_offset.y += float(offset[1]);
+	m_bodycam_footstep_offset.mad(forward, float(offset[2]));
+
+	const float length = m_bodycam_footstep_offset.magnitude();
+	if (length > EPS_S)
+	{
+		Fvector direction;
+		direction.div(m_bodycam_footstep_offset, length);
+		collide::rq_result hit;
+		constexpr float clearance = 0.02f;
+		if (Level().ObjectSpace.RayPick(Device.vCameraPosition, direction, length + clearance,
+			collide::rqtStatic, hit, this))
+			m_bodycam_footstep_offset.mul(std::clamp((hit.range - clearance) / length, 0.f, 1.f));
+	}
+}
+
+void CActor::UpdateBodycamSprint(float dt)
+{
+	auto* weapon = smart_cast<CWeapon*>(inventory().ActiveItem());
+	if (!g_bodycam_classic || !g_bodycam_classic_sprint || !g_Alive() || m_holder ||
+		cam_active != eacFirstEye || cam_freelook != eflDisabled || Device.Paused() ||
+		(mstate_real & mcClimb) || !weapon || !weapon->IsAttachedToHUD() ||
+		weapon->cast_weapon_binoculars() || xr_strcmp(weapon->cNameSect().c_str(), "rw_emptyhands") == 0 ||
+		weapon->IsZoomed() || weapon->GetZRotatingFactor() > EPS_S || weapon->IsPending() ||
+		weapon->GetState() != CWeapon::eIdle || is_safemode() || g_player_hud->script_anim_part != u8(-1))
+	{
+		m_bodycam_sprint_weapon = u16(-1);
+		m_bodycam_sprint_progress = m_bodycam_sprint_lowering = 0.f;
+		m_bodycam_sprint_bob.Reset();
+		return;
+	}
+	if (m_bodycam_sprint_weapon != weapon->ID() || Device.dwFrame - m_bodycam_sprint_frame > 1)
+	{
+		m_bodycam_sprint_progress = 0.f;
+		m_bodycam_sprint_bob.Reset();
+	}
+	m_bodycam_sprint_weapon = weapon->ID();
+	m_bodycam_sprint_frame = Device.dwFrame;
+
+	const bool sprinting = (mstate_real & mcSprint) && is_on_ground();
+	const float step = std::clamp(dt, 0.f, 0.1f) / (sprinting ? 0.26f : 0.18f);
+	m_bodycam_sprint_progress = std::clamp(m_bodycam_sprint_progress + (sprinting ? step : -step), 0.f, 1.f);
+	const float progress = m_bodycam_sprint_progress;
+	m_bodycam_sprint_lowering = g_bodycam_classic_sprint_lower * progress * progress * (3.f - 2.f * progress);
+
+	BodycamReference::SprintBobInput bob;
+	bob.frame = Device.dwFrame;
+	bob.dt = dt;
+	bob.starting = sprinting && progress < 1.f && g_bodycam_classic_sprint_bob > 0.f;
+	bob.scale = g_bodycam_classic_sprint_bob;
+	const auto& velocity = character_physics_support()->movement()->GetVelocity();
+	bob.speed = std::hypot(velocity.x, velocity.z);
+	float phase, stride;
+	if ((mstate_real & mcAnyMove) && get_stride_phase(phase, stride))
+	{
+		bob.footPhase = phase;
+		bob.strideSeconds = stride;
+	}
+	m_bodycam_sprint_bob.Update(bob);
+}
+
+bool CActor::GetBodycamSprintOffset(u16 weapon, Fvector& position, Fvector& rotation) const
+{
+	if (weapon == u16(-1) || m_bodycam_sprint_weapon != weapon || m_bodycam_sprint_frame != Device.dwFrame)
+		return false;
+
+	const auto& bob = m_bodycam_sprint_bob.Output();
+	if (m_bodycam_sprint_lowering <= 0.f && !bob.active)
+		return false;
+	position.mul(m_bodycam_sprint_lowering);
+	rotation.mul(m_bodycam_sprint_lowering);
+	position.add(Fvector().set(float(bob.offset[0]), float(bob.offset[1]), float(bob.offset[2])));
+	rotation.add(Fvector().set(deg2rad(float(bob.rotation[0])), deg2rad(float(bob.rotation[1])),
+		deg2rad(float(bob.rotation[2]))));
+	return true;
 }
 
 void CActor::UpdateClassicBodycamHip(float yaw, float pitch, float dt, float max_lag)
@@ -1086,3 +1225,66 @@ void CActor::OnRender	()
 	inherited::OnRender();
 }
 #endif
+
+// Publish final item transforms after the HUD has applied animations and near-wall offsets.
+void CActor::CaptureFirstPersonHud()
+{
+	auto& snapshot = m_first_person_snapshot;
+	if (snapshot.hudUpdatedFrame != Device.dwFrame || cam_active != eacFirstEye || !g_Alive())
+		return;
+	snapshot.hudFrame = Device.dwFrame;
+	snapshot.hudHandsVisible = g_player_hud->HasRenderableHands();
+	for (u16 hand = 0; hand < 2; ++hand)
+		snapshot.hudRoot[hand].set(g_player_hud->HudRenderRoot(hand));
+	for (u16 slot = 0; slot < 3; ++slot)
+	{
+		const auto* item = g_player_hud->attached_item(slot);
+		snapshot.hudAttachment[slot] = item;
+		snapshot.hudOwner[slot] = item ? item->m_parent_hud_item : nullptr;
+		if (snapshot.hudOwner[slot])
+			snapshot.hudItem[slot].set(g_player_hud->HudRenderItem(slot));
+	}
+}
+
+bool CActor::GetFirstPersonPose(LPCSTR source, int slot, Fmatrix& transform, u32& frame) const
+{
+	const auto& snapshot = m_first_person_snapshot;
+	if (slot == -1)
+	{
+		if (!xr_strcmp(source, "camera_aim"))
+		{
+			if (Device.dwFrame - snapshot.aimFrame > 1)
+				return false;
+			transform.set(snapshot.aim);
+			frame = snapshot.aimFrame;
+			return true;
+		}
+		if (snapshot.cameraFrame != Device.dwFrame)
+			return false;
+		if (!xr_strcmp(source, "camera_base"))
+			transform.set(snapshot.base);
+		else if (!xr_strcmp(source, "camera_visual"))
+			transform.set(snapshot.visual);
+		else
+			return false;
+		frame = snapshot.cameraFrame;
+		return true;
+	}
+	if (slot < 0 || slot >= 3 || snapshot.hudFrame != Device.dwFrame || !g_player_hud)
+		return false;
+
+	if (slot < 2 && !xr_strcmp(source, "hud_root") && snapshot.hudHandsVisible)
+		transform.set(snapshot.hudRoot[slot]);
+	else if (!xr_strcmp(source, "hud_item"))
+	{
+		const auto* item = g_player_hud->attached_item(u16(slot));
+		if (!item || item != snapshot.hudAttachment[slot] || !snapshot.hudOwner[slot] ||
+			item->m_parent_hud_item != snapshot.hudOwner[slot])
+			return false;
+		transform.set(snapshot.hudItem[slot]);
+	}
+	else
+		return false;
+	frame = snapshot.hudFrame;
+	return true;
+}

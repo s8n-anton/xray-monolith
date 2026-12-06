@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "step_manager.h"
+#include "bodycam_classic/gait_phase.h"
 #include "entity_alive.h"
 #include "../Include/xrRender/Kinematics.h"
 #include "level.h"
@@ -327,6 +328,24 @@ void CStepManager::reload_foot_bones()
 		if (m_foot_bones[i] != BI_NONE) count++;
 
 	VERIFY(count == m_legs_count);
+}
+
+bool CStepManager::get_stride_phase(float& phase, float& seconds)
+{
+	if (!m_blend || m_legs_count != 2 || m_step_info.disable || m_blend->stop_at_end ||
+		!m_step_info.params.cycles || m_blend->speed <= 0.f || m_blend->timeTotal <= 0.f)
+		return false;
+	const float left = m_step_info.params.step[0].time;
+	const float right = m_step_info.params.step[1].time;
+	if (left == right)
+		return false;
+	seconds = get_blend_time() / m_step_info.params.cycles;
+	if (!std::isfinite(seconds) || seconds <= EPS_S)
+		return false;
+	const float elapsed = float(s32(Device.dwTimeGlobal - m_time_anim_started)) / 1000.f;
+	using namespace BodycamReference;
+	phase = FootPhase(WrapFootPhase(elapsed / seconds), left, right);
+	return std::isfinite(phase);
 }
 
 float CStepManager::get_blend_time()

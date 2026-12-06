@@ -7,6 +7,8 @@
 #include "actor_flags.h"
 #include "actor_defs.h"
 #include "bodycam_classic/classic_follow.h"
+#include "bodycam_classic/classic_footstep_camera.h"
+#include "bodycam_classic/classic_sprint_bob.h"
 #include "fire_disp_controller.h"
 #include "entity_alive.h"
 #include "PHMovementControl.h"
@@ -360,6 +362,9 @@ public:
 	IC EActorCameras active_cam() { return cam_active; } //KD: need to know which cam active outside actor methods
 	virtual void cam_Set(EActorCameras style); //Alundaio: made public
 	bool ClassicBodycamAdsAim(Fvector& direction) const;
+	bool GetFirstPersonPose(LPCSTR source, int slot, Fmatrix& transform, u32& frame) const;
+	void CaptureFirstPersonHud();
+	bool GetBodycamSprintOffset(u16 weapon, Fvector& position, Fvector& rotation) const;
 	//-Swartz
 
 	// Rezy - Freelook
@@ -386,6 +391,30 @@ private:
     float m_classic_bodycam_ads_entry_zoom = 0.f;
     float m_classic_bodycam_ads_entry_roll = 0.f;
 	u32 m_classic_bodycam_frame = u32(-2);
+	float m_bodycam_svp_elapsed = 0.f;
+	void UpdateBodycamFootstep(float yaw, float dt, float adsBlend);
+	void UpdateBodycamSprint(float dt);
+	BodycamReference::ClassicFootstepCamera m_bodycam_footstep;
+	Fvector m_bodycam_footstep_offset{};
+	BodycamReference::ClassicSprintBob m_bodycam_sprint_bob;
+	float m_bodycam_sprint_progress = 0.f;
+	u16 m_bodycam_sprint_weapon = u16(-1);
+	u32 m_bodycam_sprint_frame = u32(-2);
+	float m_bodycam_sprint_lowering = 0.f;
+
+	struct FirstPersonSnapshot
+	{
+		u32 aimFrame = u32(-2);
+		u32 cameraFrame = u32(-2);
+		u32 hudFrame = u32(-2);
+		u32 hudUpdatedFrame = u32(-2);
+		Fmatrix aim{}, base{}, visual{};
+		bool hudHandsVisible = false;
+		Fmatrix hudRoot[2]{};
+		Fmatrix hudItem[3]{};
+		const void* hudAttachment[3]{};
+		const void* hudOwner[3]{};
+	} m_first_person_snapshot;
 
 protected:
 	void cam_Lookout(const Fmatrix& xform, float camera_height);

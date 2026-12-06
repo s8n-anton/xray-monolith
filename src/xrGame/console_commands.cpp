@@ -181,6 +181,12 @@ extern float g_bodycam_classic_sway;
 extern float g_bodycam_classic_aim_sensitivity;
 extern float g_bodycam_classic_ads_yaw;
 extern float g_bodycam_classic_ads_pitch;
+extern int g_bodycam_classic_footstep;
+extern float g_bodycam_classic_footstep_strength;
+extern float g_bodycam_classic_footstep_ads;
+extern int g_bodycam_classic_sprint;
+extern float g_bodycam_classic_sprint_lower;
+extern float g_bodycam_classic_sprint_bob;
 extern BOOL useSeparateUBGLKeybind;
 extern int g_nearwall;
 extern int g_nearwall_trace;
@@ -3486,6 +3492,12 @@ void CCC_RegisterCommands()
 	CMD4(CCC_Float, "g_bodycam_classic_aim_sensitivity", &g_bodycam_classic_aim_sensitivity, 0.5f, 1.5f);
 	CMD4(CCC_Float, "g_bodycam_classic_ads_yaw", &g_bodycam_classic_ads_yaw, 0.f, 8.f);
 	CMD4(CCC_Float, "g_bodycam_classic_ads_pitch", &g_bodycam_classic_ads_pitch, 0.f, 8.f);
+	CMD4(CCC_Integer, "g_bodycam_classic_footstep", &g_bodycam_classic_footstep, 0, 1);
+	CMD4(CCC_Float, "g_bodycam_classic_footstep_strength", &g_bodycam_classic_footstep_strength, 0.f, 1.f);
+	CMD4(CCC_Float, "g_bodycam_classic_footstep_ads", &g_bodycam_classic_footstep_ads, 0.f, 1.f);
+	CMD4(CCC_Integer, "g_bodycam_classic_sprint", &g_bodycam_classic_sprint, 0, 1);
+	CMD4(CCC_Float, "g_bodycam_classic_sprint_lower", &g_bodycam_classic_sprint_lower, 0.f, 1.f);
+	CMD4(CCC_Float, "g_bodycam_classic_sprint_bob", &g_bodycam_classic_sprint_bob, 0.f, 1.f);
 
 	// Draw pickup item names
 	CMD4(CCC_Integer, "g_draw_pickup_item_names", &drawPickupItemNames, 0, 1);

@@ -2653,19 +2653,29 @@ namespace
 	{
 		Fvector position{};
 		Fvector forward{};
+		Fvector right{};
+		Fvector up{};
+		u32 frame = 0;
 	};
 
 	bool get_first_person_pose(LPCSTR kind, int slot, LPCSTR name, FirstPersonAimPose& pose)
 	{
-		if (!kind || xr_strcmp(kind, "camera_aim") || slot != -1 || !name || *name || !g_pGameLevel)
+		if (!kind || !name || *name || !g_pGameLevel)
 			return false;
 		auto* actor = Actor();
 		if (!actor || !actor->g_Alive() || Level().CurrentViewEntity() != actor ||
 			Level().CurrentControlEntity() != actor || actor->cam_Active() != actor->cam_FirstEye())
 			return false;
-		const auto* camera = actor->cam_FirstEye();
-		pose.position = camera->vPosition;
-		pose.forward = camera->vDirection;
+		Fmatrix transform;
+		u32 frame;
+		if (!actor->GetFirstPersonPose(kind, slot, transform, frame))
+			return false;
+
+		pose.position = transform.c;
+		pose.forward = transform.k;
+		pose.right = transform.i;
+		pose.up = transform.j;
+		pose.frame = frame;
 		return true;
 	}
 
@@ -2690,7 +2700,10 @@ void CLevel::script_register(lua_State* L)
 		class_<FirstPersonAimPose>("pose")
 			.def(constructor<>())
 			.def_readonly("position", &FirstPersonAimPose::position)
-			.def_readonly("forward", &FirstPersonAimPose::forward),
+			.def_readonly("forward", &FirstPersonAimPose::forward)
+			.def_readonly("right", &FirstPersonAimPose::right)
+			.def_readonly("up", &FirstPersonAimPose::up)
+			.def_readonly("frame", &FirstPersonAimPose::frame),
 		def("get_pose", &get_first_person_pose),
 		class_<SvpLensProjection>("lens")
 			.def(constructor<>())
