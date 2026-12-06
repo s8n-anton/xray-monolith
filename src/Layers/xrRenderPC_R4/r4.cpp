@@ -616,6 +616,7 @@ void CRender::OnFrame()
 	PROF_EVENT("CRender::OnFrame()");
 	
 	Models->DeleteQueue();
+	Models->PumpWarmTextures();
 
 	//Lights Delete queue
 	for (light* L : v_all_lights_dque)
@@ -705,6 +706,7 @@ IRenderVisual* CRender::model_CreateParticles(LPCSTR name)
 
 void CRender::models_Prefetch() { Models->Prefetch(); }
 void CRender::models_PrefetchOne(LPCSTR name, bool assert) { Models->Prefetch_One(name, assert); }
+void CRender::models_QueueHudWarmup(LPCSTR name) { Models->QueueHudModelWarmup(name); }
 void CRender::models_Clear(BOOL b_complete) { Models->ClearPool(b_complete); }
 bool CRender::models_Exists(LPCSTR name) { return Models->Exists(name); }
 

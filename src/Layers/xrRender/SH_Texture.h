@@ -40,7 +40,11 @@ public:
 	void __stdcall apply_normal(u32 stage);
 
 	void Preload();
+	#if defined(USE_DX11)
+	void Load(bool staging = true);
+#else
 	void Load();
+#endif
 	void PostLoad();
 	void Unload(void);
 	//	void								Apply			(u32 dwStage);

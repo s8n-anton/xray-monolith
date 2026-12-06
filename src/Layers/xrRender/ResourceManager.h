@@ -123,6 +123,10 @@ public:
 
 	// Low level resource creation
 	CTexture* _CreateTexture(LPCSTR Name);
+#if defined(USE_DX11)
+	ref_texture PrefetchTextureResident(LPCSTR name);
+	void FinishTextureWarmup();
+#endif
 	CTexture* _FindTexture(LPCSTR Name);
 	void _DeleteTexture(const CTexture* T);
 

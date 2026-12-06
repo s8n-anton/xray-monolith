@@ -58,6 +58,36 @@ private:
 	xrCriticalSection deffered_del_lock;
 	xrSRWLock ModelsLock;
 
+#ifndef _EDITOR
+	string_path m_warm_manifest{};
+	HANDLE m_warm_worker = nullptr;
+	HANDLE m_warm_event = nullptr;
+	std::atomic_bool m_stop_warming{false};
+	xrSRWLock m_warm_lock;
+	xr_vector<xr_string> m_warm_candidates;
+	xr_vector<xr_string> m_warm_observed;
+	xr_unordered_set<xr_string> m_warm_seen;
+	xr_map<xr_string, xr_vector<u8>> m_warm_reads;
+	xr_map<xr_string, xr_vector<u8>> m_hud_warm_reads;
+	xr_deque<xr_string> m_hud_warm_requests;
+	xr_unordered_set<xr_string> m_hud_warm_requested;
+
+#if defined(USE_DX11)
+	xr_deque<xr_string> m_world_texture_requests;
+	xr_deque<xr_string> m_hud_texture_requests;
+	xr_vector<ref_texture> m_warm_textures;
+	u64 m_world_texture_bytes = 0;
+	u64 m_hud_texture_bytes = 0;
+	u64 m_warm_vram_headroom = 0;
+	u32 m_warm_vram_next_poll = 0;
+
+	void PumpTextureQueue(xr_deque<xr_string>& requests, u64& used, u64 budget);
+#endif
+
+	static void WarmModelFiles(void* context);
+	bool TakeWarmModel(LPCSTR name, LPCSTR path, xr_vector<u8>& bytes);
+#endif
+
 	void Destroy();
 public:
 	CModelPool();
@@ -82,6 +112,14 @@ public:
 
 	void Logging(BOOL bEnable) { bLogging = bEnable; }
 
+#ifndef _EDITOR
+	void BeginLevelModelWarmup();
+	void EndLevelModelWarmup();
+	void QueueHudModelWarmup(LPCSTR name);
+#if defined(USE_DX11)
+	void PumpWarmTextures();
+#endif
+#endif
 	void Prefetch();
 	void Prefetch_One(LPCSTR N, bool assert = true);
 	bool Exists(LPCSTR N);

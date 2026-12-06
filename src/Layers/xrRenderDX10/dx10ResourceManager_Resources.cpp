@@ -662,6 +662,45 @@ CTexture* CResourceManager::_CreateTexture(LPCSTR _Name)
 	}
 }
 
+#if defined(USE_DX11)
+namespace
+{
+xr_task_group texture_warmup_tasks;
+}
+
+ref_texture CResourceManager::PrefetchTextureResident(LPCSTR name)
+{
+	if (!Device.b_is_Ready)
+		return {};
+
+	string_path normalized;
+	xr_strcpy(normalized, name);
+	fix_texture_name(normalized);
+
+	xrCriticalSectionGuard lock(creationGuard);
+	if (m_textures.find(normalized) != m_textures.end())
+		return {};
+
+	ref_texture texture(xr_new<CTexture>());
+	texture->dwFlags |= xr_resource_flagged::RF_REGISTERED;
+	m_textures.insert(mk_pair(texture->set_name(normalized), texture._get()));
+	texture->Preload();
+
+	const DWORD caller = GetCurrentThreadId();
+	texture_warmup_tasks.run([texture, caller]()
+	{
+		PROF_THREAD_IF(GetCurrentThreadId() != caller, "X-Ray PPL Thread");
+		texture->Load(false);
+	});
+	return texture;
+}
+
+void CResourceManager::FinishTextureWarmup()
+{
+	texture_warmup_tasks.wait();
+}
+#endif
+
 void CResourceManager::_DeleteTexture(const CTexture* T)
 {
 	// DBG_VerifyTextures	();
