@@ -10,6 +10,7 @@ namespace
     std::mutex profile_mutex;
     SvpOpticProfile active_profile;
     u32 profile_frame = u32(-2);
+    SvpShotSight shot_sight;
 }
 
 void PublishSvpOpticProfile(const SvpOpticProfile& profile, u32 frame)
@@ -25,6 +26,22 @@ bool ReadSvpOpticProfile(SvpOpticProfile& profile, u32 frame)
     if (frame - profile_frame > 1)
         return false;
     profile = active_profile;
+    return true;
+}
+
+void PublishSvpShotSight(const SvpShotSight& sight)
+{
+    const std::lock_guard<std::mutex> lock(profile_mutex);
+    shot_sight = sight;
+}
+
+bool ReadSvpShotSight(SvpShotSight& sight, u32 frame, u32 session, u32 revision, u16 weapon)
+{
+    const std::lock_guard<std::mutex> lock(profile_mutex);
+    if (weapon == u16(-1) || shot_sight.weapon != weapon || shot_sight.session != session ||
+        shot_sight.revision != revision || frame - shot_sight.frame > 1)
+        return false;
+    sight = shot_sight;
     return true;
 }
 

@@ -719,8 +719,19 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 	// SVP target builds $id-suffixed RTs and remaps them over the stock names in SetActive
 	// for the main target (name == nullptr) createUnique is a verbatim passthrough to rt.create
 	const bool isMain = (name == nullptr);
+	const auto checkAllocation = [this, isMain](HRESULT result)
+	{
+		if (SUCCEEDED(result))
+			return true;
+		if (isMain)
+			Debug.fatal(DEBUG_INFO, "Cannot create main viewport texture (0x%08lx)", result);
+		m_svp_allocation_failed = true;
+		return false;
+	};
 	auto createUnique = [this, isMain, name](LPCSTR Name, u32 cw, u32 ch, D3DFORMAT f, u32 sc = 1, bool uav = false) -> ref_rt
 	{
+		if (m_svp_allocation_failed)
+			return {};
 		ref_rt rt;
 		if (isMain)
 			rt.create(Name, cw, ch, f, sc, uav);
@@ -729,6 +740,13 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			string256 rtname;
 			xr_sprintf(rtname, "%s$%s", Name, name);
 			rt.create(rtname, cw, ch, f, sc, uav);
+		}
+		if (!rt || !rt->pSurface || !rt->pTexture || (!rt->pRT && !rt->pZRT))
+		{
+			if (isMain)
+				Debug.fatal(DEBUG_INFO, "Cannot create main render target %s", Name);
+			m_svp_allocation_failed = true;
+			return {};
 		}
 		// remap entry, stock-named texture -> this target's RT, SetActive surface_sets the texture
 		// to rt->pSurface so the deferred shaders sample the active viewport, main restores the stock
@@ -757,6 +775,8 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			D3DFORMAT colorfmt = RImplementation.o.dx11_hdr10 ? D3DFMT_A16B16G16R16F : D3DFMT_A8R8G8B8;
 			rt_baseRT = createUnique("$user$baseRT", w, h, colorfmt);
 			rt_baseZB = createUnique("$user$baseZB", w, h, D3DFMT_D24S8);
+			if (m_svp_allocation_failed)
+				return;
 			baseRT = rt_baseRT->pRT;
 			baseZB = rt_baseZB->pZRT;
 		}
@@ -826,26 +846,20 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 
 		rt_dof = createUnique(r2_RT_dof, w, h, RImplementation.o.dx11_hdr10 ? D3DFMT_A16B16G16R16F : D3DFMT_A8R8G8B8);
 
-		// pip rt_secondVP format must match rt_Generic_0/rt_Color so phase_svp_capture's CopyResource
-		// (and the legacy fakescope copy) have matching formats, else D3D rejects the copy
-		// pip the SVP rt_secondVP is the eval OUTPUT, pin it to display-res (svp_height) so a render-
-		// extent SVP upsamples into it, at gate 0 the SVP target already is svp_height so this is a no-op
-		// pip rt_secondVP follows the SVP target (render extent), the DLSS stub copies the scene into it and
-		// the scope lens upscales it. Ascii repoints out_rtv to a display-res UAV target for the real eval
-		u32 svp_out_w = w;
-		u32 svp_out_h = h;
-		// pip DLSS output usually needs a UAV, add it ONLY on the SVP rt_secondVP at gate != 0. a BGRA
-		// (A8R8G8B8) target cannot take a typed UAV on many GPUs, so create it only on the UAV-safe HDR
-		// format, Ascii must pick a UAV-capable SVP output for real DLSS. gate 0 keeps the stock target
-		m_svp_dlss_built = (!isMain && ps_r__svp_dlss != 0);
-		bool svp_uav = (m_svp_dlss_built && rt_Color->fmt == D3DFMT_A16B16G16R16F);
+		if (m_svp_allocation_failed)
+			return;
+
+		// The captured PiP color has the same dimensions and format as the scene target.
 		if (RImplementation.o.dx11_hdr10) {
-			rt_secondVP = createUnique(r2_RT_secondVP, isMain ? Device.dwWidth : svp_out_w, isMain ? Device.dwHeight : svp_out_h, isMain ? D3DFMT_A2R10G10B10 : rt_Color->fmt, 1, svp_uav); //--#SM+#-- +SecondVP+
+			rt_secondVP = createUnique(r2_RT_secondVP, isMain ? Device.dwWidth : w, isMain ? Device.dwHeight : h, isMain ? D3DFMT_A2R10G10B10 : rt_Color->fmt, 1); //--#SM+#-- +SecondVP+
 			rt_ui_pda = createUnique(r2_RT_ui, isMain ? Device.dwWidth : w, isMain ? Device.dwHeight : h, D3DFMT_A2R10G10B10); // NOTE: this is a hack to use DXGI R10G10B10A2_UNORM
 		} else {
-			rt_secondVP = createUnique(r2_RT_secondVP, isMain ? Device.dwWidth : svp_out_w, isMain ? Device.dwHeight : svp_out_h, isMain ? D3DFMT_A8R8G8B8 : rt_Color->fmt, 1, svp_uav); //--#SM+#-- +SecondVP+
+			rt_secondVP = createUnique(r2_RT_secondVP, isMain ? Device.dwWidth : w, isMain ? Device.dwHeight : h, isMain ? D3DFMT_A8R8G8B8 : rt_Color->fmt, 1); //--#SM+#-- +SecondVP+
 			rt_ui_pda = createUnique(r2_RT_ui, isMain ? Device.dwWidth : w, isMain ? Device.dwHeight : h, D3DFMT_A8R8G8B8);
 		}
+
+		if (m_svp_allocation_failed)
+			return;
 
 		// pip mipped svp color source, feeds the near-blur prefilter so each sparse ring area-averages
 		if (!isMain)
@@ -856,9 +870,11 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			md.BindFlags = D3D_BIND_SHADER_RESOURCE | D3D_BIND_RENDER_TARGET;
 			md.MiscFlags = D3D_RESOURCE_MISC_GENERATE_MIPS;
 			md.CPUAccessFlags = 0;
-			R_CHK(HW.pDevice->CreateTexture2D(&md, 0, &m_svp_nb_mip_surf));
-			m_svp_nb_mip_tex = dxRenderDeviceRender::Instance().Resources->_CreateTexture("$user$svp_nb_mip");
-			m_svp_nb_mip_tex->surface_set(m_svp_nb_mip_surf);
+			if (SUCCEEDED(HW.pDevice->CreateTexture2D(&md, nullptr, &m_svp_nb_mip_surf)))
+			{
+				m_svp_nb_mip_tex = dxRenderDeviceRender::Instance().Resources->_CreateTexture("$user$svp_nb_mip");
+				m_svp_nb_mip_tex->surface_set(m_svp_nb_mip_surf);
+			}
 		}
 
 		// TODO: R11G11B10F? needs another horrible hack + cast + update to converter function
@@ -955,6 +971,9 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 
 	s_hdr10_bloom_downsample.create(b_hdr10_bloom_downsample, "hdr10_bloom_downsample");
 	s_hdr10_bloom_blur.create(b_hdr10_bloom_blur, "hdr10_bloom_blur");
+	if (m_svp_allocation_failed)
+		return;
+
 	s_hdr10_bloom_upsample.create(b_hdr10_bloom_upsample, "hdr10_bloom_upsample");
 
 	s_hdr10_lens_flare_downsample.create(b_hdr10_lens_flare_downsample, "hdr10_lens_flare_downsample");
@@ -1216,6 +1235,9 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			shared_str name; name.printf("%s_%d", r2_RT_luminance_pool, it);
 			rt_LUM_pool[it] = createUnique(name.c_str(), 1, 1, D3DFMT_R32F);
 
+			if (m_svp_allocation_failed)
+				return;
+
 			FLOAT ColorRGBA[4] = { 127.0f / 255.0f, 127.0f / 255.0f, 127.0f / 255.0f, 127.0f / 255.0f };
 			HW.pContext->ClearRenderTargetView(rt_LUM_pool[it]->pRT, ColorRGBA);
 		}
@@ -1273,6 +1295,9 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		}
 	}
 
+	if (m_svp_allocation_failed)
+		return;
+
 	// COMBINE
 	{
 		static D3DVERTEXELEMENT9 dwDecl[] =
@@ -1324,7 +1349,8 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			desc.CPUAccessFlags = D3D_CPU_ACCESS_READ;
 			desc.MiscFlags = 0;
 
-			R_CHK(HW.pDevice->CreateTexture2D(&desc, 0, &t_ss_async));
+			if (!checkAllocation(HW.pDevice->CreateTexture2D(&desc, 0, &t_ss_async)))
+				return;
 		}
 		// Build material(s)
 		{
@@ -1423,7 +1449,8 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			}
 			//R_CHK		(t_material_surf->UnlockBox	(0));
 
-			R_CHK(HW.pDevice->CreateTexture3D(&desc, &subData, &t_material_surf));
+			if (!checkAllocation(HW.pDevice->CreateTexture3D(&desc, &subData, &t_material_surf)))
+				return;
 			t_material = dxRenderDeviceRender::Instance().Resources->_CreateTexture(r2_material);
 			t_material->surface_set(t_material_surf);
 			//R_CHK						(D3DXCreateVolumeTexture(HW.pDevice,TEX_material_LdotN,TEX_material_LdotH,4,1,0,D3DFMT_A8L8,D3DPOOL_MANAGED,&t_material_surf));
@@ -1505,7 +1532,8 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 				string_path name;
 				xr_sprintf(name, "%s%d",r2_jitter, it);
 				//R_CHK	(D3DXCreateTexture	(HW.pDevice,TEX_jitter,TEX_jitter,1,0,D3DFMT_Q8W8V8U8,D3DPOOL_MANAGED,&t_noise_surf[it]));
-				R_CHK(HW.pDevice->CreateTexture2D(&desc, &subData[it], &t_noise_surf[it]));
+				if (!checkAllocation(HW.pDevice->CreateTexture2D(&desc, &subData[it], &t_noise_surf[it])))
+					return;
 				t_noise[it] = dxRenderDeviceRender::Instance().Resources->_CreateTexture(name);
 				t_noise[it]->surface_set(t_noise_surf[it]);
 				//R_CHK						(t_noise_surf[it]->LockRect	(0,&R[it],0,0));
@@ -1566,7 +1594,8 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			string_path name;
 			xr_sprintf(name, "%s%d",r2_jitter, it);
 			//R_CHK	(D3DXCreateTexture	(HW.pDevice,TEX_jitter,TEX_jitter,1,0,D3DFMT_Q8W8V8U8,D3DPOOL_MANAGED,&t_noise_surf[it]));
-			R_CHK(HW.pDevice->CreateTexture2D(&descHBAO, &subData[it], &t_noise_surf[it]));
+			if (!checkAllocation(HW.pDevice->CreateTexture2D(&descHBAO, &subData[it], &t_noise_surf[it])))
+				return;
 			t_noise[it] = dxRenderDeviceRender::Instance().Resources->_CreateTexture(name);
 			t_noise[it]->surface_set(t_noise_surf[it]);
 
@@ -1575,7 +1604,8 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			{
 				//	Autogen mipmaps
 				desc.MipLevels = 0;
-				R_CHK(HW.pDevice->CreateTexture2D(&desc, 0, &t_noise_surf_mipped));
+				if (!checkAllocation(HW.pDevice->CreateTexture2D(&desc, 0, &t_noise_surf_mipped)))
+					return;
 				t_noise_mipped = dxRenderDeviceRender::Instance().Resources->_CreateTexture(r2_jitter_mipped);
 				t_noise_mipped->surface_set(t_noise_surf_mipped);
 
@@ -1651,33 +1681,35 @@ CRenderTarget::~CRenderTarget()
     if (t_dlss_scene_depth) t_dlss_scene_depth->surface_set(nullptr);
     if (ownsUpscalerTargets) dlss::ReleaseTargets();
 	_RELEASE(t_ss_async);
+	if (m_svp_nb_mip_tex) m_svp_nb_mip_tex->surface_set(nullptr);
+	_RELEASE(m_svp_nb_mip_surf);
 
 	// Textures
-	t_material->surface_set(NULL);
+	if (t_material) t_material->surface_set(NULL);
 
 #ifdef DEBUG
 	_SHOW_REF					("t_material_surf",t_material_surf);
 #endif // DEBUG
 	_RELEASE(t_material_surf);
 
-	t_LUM_src->surface_set(NULL);
-	t_LUM_dest->surface_set(NULL);
+	if (t_LUM_src) t_LUM_src->surface_set(NULL);
+	if (t_LUM_dest) t_LUM_dest->surface_set(NULL);
 
 #ifdef DEBUG
 	ID3DBaseTexture*	pSurf = 0;
 
-	pSurf = t_envmap_0->surface_get();
+	pSurf = t_envmap_0 ? t_envmap_0->surface_get() : nullptr;
 	if (pSurf) pSurf->Release();
 	_SHOW_REF("t_envmap_0 - #small",pSurf);
 
-	pSurf = t_envmap_1->surface_get();
+	pSurf = t_envmap_1 ? t_envmap_1->surface_get() : nullptr;
 	if (pSurf) pSurf->Release();
 	_SHOW_REF("t_envmap_1 - #small",pSurf);
 	//_SHOW_REF("t_envmap_0 - #small",t_envmap_0->pSurface);
 	//_SHOW_REF("t_envmap_1 - #small",t_envmap_1->pSurface);
 #endif // DEBUG
-	t_envmap_0->surface_set(NULL);
-	t_envmap_1->surface_set(NULL);
+	if (t_envmap_0) t_envmap_0->surface_set(NULL);
+	if (t_envmap_1) t_envmap_1->surface_set(NULL);
 	t_envmap_0.destroy();
 	t_envmap_1.destroy();
 
@@ -1687,14 +1719,14 @@ CRenderTarget::~CRenderTarget()
 	// Jitter
 	for (int it = 0; it < TEX_jitter_count; it++)
 	{
-		t_noise[it]->surface_set(NULL);
+		if (t_noise[it]) t_noise[it]->surface_set(NULL);
 #ifdef DEBUG
 		_SHOW_REF("t_noise_surf[it]",t_noise_surf[it]);
 #endif // DEBUG
 		_RELEASE(t_noise_surf[it]);
 	}
 
-	t_noise_mipped->surface_set(NULL);
+	if (t_noise_mipped) t_noise_mipped->surface_set(NULL);
 #ifdef DEBUG
 	_SHOW_REF("t_noise_surf_mipped",t_noise_surf_mipped);
 #endif // DEBUG

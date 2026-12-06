@@ -337,9 +337,9 @@ void CRenderTarget::phase_combine()
 
 	//Copy previous rt
 	if (!RImplementation.o.dx10_msaa)
-		HW.pContext->CopyResource(rt_Generic_temp->pTexture->surface_get(), rt_Generic_0->pTexture->surface_get());
+		HW.pContext->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0->pSurface);
 	else
-		HW.pContext->CopyResource(rt_Generic_temp->pTexture->surface_get(), rt_Generic_0_r->pTexture->surface_get());
+		HW.pContext->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0_r->pSurface);
 
 	// pip the SVP runs SSR + water like the main view, off and legacy fake SVP keep the stock skip
 	const bool svp_pass = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
@@ -378,7 +378,7 @@ void CRenderTarget::phase_combine()
 		set_viewport_size(HW.pContext, w, h);
 
 		// Save Frame
-		HW.pContext->CopyResource(rt_ssfx_water->pTexture->surface_get(), rt_ssfx_temp->pTexture->surface_get());
+		HW.pContext->CopyResource(rt_ssfx_water->pSurface, rt_ssfx_temp->pSurface);
 
 		// Water SSR Blur
 		phase_ssfx_water_blur();
@@ -419,15 +419,15 @@ void CRenderTarget::phase_combine()
 	}
 
 	/*if (ssfx_PrevPos_Requiered)
-		HW.pContext->CopyResource(rt_ssfx_prevPos->pTexture->surface_get(), rt_Position->pTexture->surface_get());*/
+		HW.pContext->CopyResource(rt_ssfx_prevPos->pSurface, rt_Position->pSurface);*/
 
 	// Update rt_Generic_temp ( rain and water )
 	if (RImplementation.o.ssfx_glass)
 	{
 		if (!RImplementation.o.dx10_msaa)
-			HW.pContext->CopyResource(rt_Generic_temp->pTexture->surface_get(), rt_Generic_0->pTexture->surface_get());
+			HW.pContext->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0->pSurface);
 		else
-			HW.pContext->CopyResource(rt_Generic_temp->pTexture->surface_get(), rt_Generic_0_r->pTexture->surface_get());
+			HW.pContext->CopyResource(rt_Generic_temp->pSurface, rt_Generic_0_r->pSurface);
 	}
 
 	// Forward rendering
@@ -475,10 +475,10 @@ void CRenderTarget::phase_combine()
 	if (RImplementation.o.dx10_msaa)
 	{
 		// we need to resolve rt_Generic_1 into rt_Generic_1_r
-		HW.pContext->ResolveSubresource(rt_Generic_1->pTexture->surface_get(), 0,
-		                                rt_Generic_1_r->pTexture->surface_get(), 0, DXGI_FORMAT_R8G8B8A8_UNORM);
-		HW.pContext->ResolveSubresource(rt_Generic_0->pTexture->surface_get(), 0,
-		                                rt_Generic_0_r->pTexture->surface_get(), 0, DXGI_FORMAT_R8G8B8A8_UNORM);
+		HW.pContext->ResolveSubresource(rt_Generic_1->pSurface, 0,
+		                                rt_Generic_1_r->pSurface, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
+		HW.pContext->ResolveSubresource(rt_Generic_0->pSurface, 0,
+		                                rt_Generic_0_r->pSurface, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
 	}
 
 	// for msaa we need a resolved color buffer - Holger
@@ -536,7 +536,7 @@ void CRenderTarget::phase_combine()
 	   {
 	      // we need to resolve rt_Generic_1 into rt_Generic_1_r
 	      if( bDistort )
-	         HW.pDevice->ResolveSubresource( rt_Generic_1_r->pTexture->surface_get(), 0, rt_Generic_1->pTexture->surface_get(), 0, DXGI_FORMAT_R8G8B8A8_UNORM );
+	         HW.pDevice->ResolveSubresource( rt_Generic_1_r->pSurface, 0, rt_Generic_1->pSurface, 0, DXGI_FORMAT_R8G8B8A8_UNORM );
 	   }
 	   */
 	RCache.set_Stencil(FALSE);
@@ -559,20 +559,16 @@ void CRenderTarget::phase_combine()
 		phase_ssfx_fog_scattering();
 	}
 
-	// pip with DLSS on, skip the SVP engine AA/post so rt_Generic_0$svp stays aliased + jittered for the
-	// eval (DLSS does its own reconstruction), main + off + gate-0 keep the stock AA path unchanged
-	const bool svp_dlss_skip_aa = (ps_r__svp_dlss != 0 && Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp);
-
 	// pip the SVP runs TAA before motion blur + the lens paint so it reprojects with the SVP's own
 	// motion vectors, the main view keeps its TAA at the end (below)
 	if (RImplementation.o.ssfx_taa && ps_ssfx_taa.x > 0 &&
-		Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp && !svp_dlss_skip_aa)
+		Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp)
 	{
 		phase_ssfx_taa();
 	}
 
 	// pip r__svp_skip_motionblur drops motion blur on the scope pass, magnified blur is an artifact
-	if (RImplementation.o.ssfx_motionblur && ps_ssfx_motionblur.y > 0 && !svp_dlss_skip_aa
+	if (RImplementation.o.ssfx_motionblur && ps_ssfx_motionblur.y > 0
 		&& !(svp_pass && ps_r__svp_skip_motionblur))
 	{
 		PIX_EVENT(phase_ssfx_motion_blur);
@@ -593,7 +589,7 @@ void CRenderTarget::phase_combine()
 
 	// Compute blur textures, pip run it for the SVP too so the scope lens is anti-aliased like the main
 	// view (its buffers are per-target), off keeps the stock !IsSVPFrame skip
-	if ((Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp && !svp_dlss_skip_aa) || !Device.m_SecondViewport.IsSVPFrame())
+	if ((Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp) || !Device.m_SecondViewport.IsSVPFrame())
 	{
 		PIX_EVENT(phase_blur);
 		phase_blur();
@@ -729,7 +725,7 @@ void CRenderTarget::phase_combine()
 	}
 
     //SMAA
-	if (ps_smaa_quality && !svp_dlss_skip_aa && !dlss::Active()) // pip skip on the DLSS SVP pass (eval reconstructs)
+	if (ps_smaa_quality && !dlss::Active())
 	{
         //PIX_EVENT(SMAA);
         phase_smaa();
@@ -755,7 +751,7 @@ void CRenderTarget::phase_combine()
 	}
 
 	if (ssfx_PrevPos_Requiered)
-		HW.pContext->CopyResource(rt_ssfx_prevPos->pTexture->surface_get(), rt_Position->pTexture->surface_get());
+		HW.pContext->CopyResource(rt_ssfx_prevPos->pSurface, rt_Position->pSurface);
 
 	// PP enabled ?
 	//	Render to RT texture to be able to copy RT even in windowed mode.
@@ -891,11 +887,11 @@ void CRenderTarget::phase_combine()
 	if (RImplementation.o.dx11_hdr10) {
 		// TODO: we should be able to avoid a copy if both are enabled
 		if (ps_r4_hdr10_bloom_on) {
-			HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), rt_Color->pTexture->surface_get());
+			HW.pContext->CopyResource(rt_Generic_0->pSurface, rt_Color->pSurface);
 			phase_hdr10_bloom(); // samples from rt_Generic_0, writes to rt_Color
 		}
 		if (ps_r4_hdr10_flare_on) {
-			HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), rt_Color->pTexture->surface_get());
+			HW.pContext->CopyResource(rt_Generic_0->pSurface, rt_Color->pSurface);
 			phase_hdr10_lens_flare(); // samples from rt_Generic_0, writes to rt_Color
 		}
 	}

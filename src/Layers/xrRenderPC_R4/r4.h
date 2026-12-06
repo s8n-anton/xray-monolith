@@ -357,7 +357,7 @@ public:
 	virtual IRender_Sector* detectSector(const Fvector& P);
 	virtual IRender_Target* getTarget();
 	void SetMatrices(Fmatrix view, Fmatrix projection, Fmatrix projection_hud);
-	void EnsureTargetSVP(); // pip: lazy-alloc TargetSVP on the first SVP pass (never when off)
+	bool EnsureTargetSVP(); // Returns true when a new target was allocated.
 
 	// Main
 	virtual void flush();
@@ -450,7 +450,7 @@ public:
 	// Main
 	virtual void Calculate();
 	virtual void Render();
-	void renderGBuffer(bool clearGraph); // pip per-viewport gbuffer fill, clearGraph false keeps the graph for the SVP pass
+	void renderGBuffer(bool clearGraph);
 	void renderSceneLighting(BOOL bSUN, bool svp); // pip shared lighting, generate shadows once, accumulate per viewport
 	void share_main_smaps(); // pip: re-point the shadow atlas textures at the main maps for the SVP accumulate
 	void deriveScopeLens(); // pip extract the eyepiece/objective lens from the captured scope meshes

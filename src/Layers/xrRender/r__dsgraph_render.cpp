@@ -113,6 +113,34 @@ void CDSGraphManager::svp_set_ssa_cull(float strength, float cov)
 	s_svp_ssa_cull = (strength > 0.f && cov > 1e-4f) ? (r_ssaGLOD_end * strength / cov) : 0.f;
 }
 
+#if defined(USE_DX11) && RENDER == R_R4
+static bool is_laser_effect(const ShaderElement& element)
+{
+    for (const auto& pass : element.passes)
+    {
+        if (!pass->ps)
+            continue;
+        const std::string_view shader = pass->ps->cName.c_str();
+        if (shader.substr(0, sizeof("models_laserbeam") - 1) == "models_laserbeam")
+            return true;
+        if (shader != "base_lplanes" || !pass->T)
+            continue;
+        for (const auto& texture : *pass->T)
+        {
+            if (!texture.second)
+                continue;
+            const std::string_view name = texture.second->cName.c_str();
+            const auto leaf = name.substr(name.find_last_of("\\/") + 1);
+            if (leaf.substr(0, sizeof("wpn_pfx_laser_beam") - 1) == "wpn_pfx_laser_beam" ||
+                leaf.substr(0, sizeof("laserbeam") - 1) == "laserbeam" ||
+                leaf.substr(0, sizeof("laserdot") - 1) == "laserdot")
+                return true;
+        }
+    }
+    return false;
+}
+#endif
+
 template<typename T, bool Reverse>
 void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T, Reverse>& graph, bool _clear,
 	const Fvector4* scope_hud_params, bool (*accept)(const ShaderElement&))
@@ -124,9 +152,16 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
         return;
 
     std::sort(graph.begin(), graph.end());
+#if defined(USE_DX11) && RENDER == R_R4
+    const bool thermalViewport = Device.m_SecondViewport.m_render_pass_is_svp && ReadSvpOptics().HasThermalImage();
+#endif
 
 	for (auto& item : graph)
 	{
+#if defined(USE_DX11) && RENDER == R_R4
+        if (thermalViewport && item.pSE && is_laser_effect(*item.pSE))
+            continue;
+#endif
 		if (accept && (!item.pSE || !accept(*item.pSE)))
 			continue;
 		if (svp_cull_reject(item.pVisual, item.pMatrix)) { if (ps_r__svp_stats) ++svp_stats_cull_reject; continue; } // pip skip off-cone SVP geometry
@@ -603,13 +638,12 @@ void CDSGraphManager::r_dsgraph_extract_native_lasers()
 {
     const auto isNativeOverlay = [](const auto& item, bool hud)
     {
-        for (const auto& pass : item.pSE->passes)
-        {
-            const char* name = pass->ps ? pass->ps->cName.c_str() : nullptr;
-            if (name && (!strncmp(name, "models_laserbeam", sizeof("models_laserbeam") - 1) ||
-                (hud && dlss::IsReflexOverlayShader(name))))
-                return true;
-        }
+        if (is_laser_effect(*item.pSE))
+            return true;
+        if (hud)
+            for (const auto& pass : item.pSE->passes)
+                if (pass->ps && dlss::IsReflexOverlayShader(pass->ps->cName.c_str()))
+                    return true;
         return false;
     };
 
@@ -625,6 +659,21 @@ void CDSGraphManager::r_dsgraph_extract_native_lasers()
     dlss::RemoveNativeUiDuplicates(hud.Distort, RGraph.mapReflexHUDSorted);
     dlss::RemoveNativeUiDuplicates(world.Emissive, RGraph.mapGraWorldLasers);
     dlss::RemoveNativeUiDuplicates(world.Distort, RGraph.mapGraWorldLasers);
+}
+
+void CDSGraphManager::r_dsgraph_render_scope_lasers(bool scopePerspective)
+{
+    RImplementation.rmNormal();
+    r_dsgraph_render_graph_sorted(RGraph.mapGraWorldLasers, false);
+    if (scopePerspective)
+        r_dsgraph_render_graph_sorted(RGraph.mapGraHudLasers, false, nullptr, is_laser_effect);
+    else
+    {
+        CHudInitializer initializer(true);
+        RImplementation.rmNear();
+        r_dsgraph_render_graph_sorted(RGraph.mapGraHudLasers, false, nullptr, is_laser_effect);
+        RImplementation.rmNormal();
+    }
 }
 
 void CDSGraphManager::r_dsgraph_render_native_lasers(bool world, bool hud)
@@ -690,18 +739,21 @@ void CDSGraphManager::r_dsgraph_render_sorted_hud()
 	const bool clear = svp_clear_shared_list(true);
 #if defined(USE_DX11) && RENDER == R_R4
 	if (Device.m_SecondViewport.m_render_pass_is_svp &&
-		!Device.m_SecondViewport.electronic_sensor_active && ReadSvpOptics().param3.x < 0.5f)
+		!Device.m_SecondViewport.electronic_sensor_active && !ReadSvpOptics().HasElectronicImage())
 	{
 		{
 			CHudInitializer initializer(true);
 			RImplementation.rmNear();
 			r_dsgraph_render_graph_sorted(sorted, false, nullptr,
-				[](const ShaderElement& element) { return !svp_sorted_lightplane(element); });
+				[](const ShaderElement& element) { return !svp_sorted_lightplane(element) && !is_laser_effect(element); });
 			RImplementation.rmNormal();
 		}
+		// The sight camera and projected laser geometry must share a view and depth range.
 		extern int scope_svp_enabled;
-		if (scope_svp_enabled >= 2)
-			r_dsgraph_render_graph_sorted(sorted, false, nullptr, svp_sorted_lightplane);
+		const auto scopeForward = scope_svp_enabled >= 2
+			? +[](const ShaderElement& element) { return svp_sorted_lightplane(element) || is_laser_effect(element); }
+			: is_laser_effect;
+		r_dsgraph_render_graph_sorted(sorted, false, nullptr, scopeForward);
 		if (clear)
 			sorted.clear();
 		return;

@@ -382,10 +382,10 @@
 		<text>0 uses the scope's configured zoom steps, higher gives finer continuous zoom across the range</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_render_scale">
-		<text>Scope Render Scale [DLSS only] (r__svp_render_scale)</text>
+		<text>Scope Render Scale (r__svp_render_scale)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_render_scale_desc">
-		<text>Resolution scale of the scope render, inert until DLSS upscaling is enabled, applies on video restart</text>
+		<text>Resolution multiplier for the scope view. Lower values reduce its GPU cost.</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_dlss">
 		<text>DLSS Scope Upscaling [experimental] (r__svp_dlss)</text>

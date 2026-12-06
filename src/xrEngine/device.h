@@ -280,6 +280,7 @@ public:
 	Fmatrix mInvFullTransform;
 
 	CSecondVPParams m_SecondViewport;	//--#SM+#-- +SecondVP+
+	bool IsTruePipAdsActive() const;
 
 	// SVP target is square, half the main height per side
 	u32 svp_width() { return svp_height(); }

@@ -24,5 +24,17 @@ struct SvpOpticProfile
     bool reflex_in_capture = false;
 };
 
+struct SvpShotSight
+{
+    Fvector position{}, direction{};
+    u32 frame = 0;
+    u32 session = 0;
+    u32 revision = 0;
+    u16 weapon = u16(-1);
+};
+
+void PublishSvpShotSight(const SvpShotSight& sight);
+bool ReadSvpShotSight(SvpShotSight& sight, u32 frame, u32 session, u32 revision, u16 weapon);
+
 void PublishSvpOpticProfile(const SvpOpticProfile& profile, u32 frame);
 bool ReadSvpOpticProfile(SvpOpticProfile& profile, u32 frame);

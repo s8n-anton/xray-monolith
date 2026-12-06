@@ -136,7 +136,8 @@ void CRT::create(LPCSTR Name, u32 w, u32 h, D3DFORMAT f, u32 SampleCount)
 		desc.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
 #endif
 
-	CHK_DX(HW.pDevice->CreateTexture2D( &desc, NULL, &pSurface ));
+	if (FAILED(HW.pDevice->CreateTexture2D(&desc, nullptr, &pSurface)))
+		return;
 	HW.stats_manager.increment_stats_rtarget(pSurface);
 	dx10_set_debug_name(pSurface, Name);
 	// OK
@@ -171,10 +172,17 @@ void CRT::create(LPCSTR Name, u32 w, u32 h, D3DFORMAT f, u32 SampleCount)
 			break;
 		}
 
-		CHK_DX(HW.pDevice->CreateDepthStencilView( pSurface, &ViewDesc, &pZRT));
+		if (FAILED(HW.pDevice->CreateDepthStencilView(pSurface, &ViewDesc, &pZRT)))
+		{
+			destroy();
+			return;
+		}
 	}
-	else
-		CHK_DX(HW.pDevice->CreateRenderTargetView( pSurface, 0, &pRT ));
+	else if (FAILED(HW.pDevice->CreateRenderTargetView(pSurface, nullptr, &pRT)))
+	{
+		destroy();
+		return;
+	}
 
 #ifdef USE_DX11
 	if (HW.FeatureLevel >= D3D_FEATURE_LEVEL_11_0 && !bUseAsDepth && SampleCount == 1 && useUAV)
@@ -185,7 +193,11 @@ void CRT::create(LPCSTR Name, u32 w, u32 h, D3DFORMAT f, u32 SampleCount)
 		UAVDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
 		UAVDesc.Buffer.FirstElement = 0;
 		UAVDesc.Buffer.NumElements = dwWidth * dwHeight;
-		CHK_DX(HW.pDevice->CreateUnorderedAccessView( pSurface, &UAVDesc, &pUAView ));
+		if (FAILED(HW.pDevice->CreateUnorderedAccessView(pSurface, &UAVDesc, &pUAView)))
+		{
+			destroy();
+			return;
+		}
 	}
 
 	// tag the RT texture + its views with the RT name so captures show readable names instead of
@@ -211,7 +223,8 @@ void CRT::destroy()
 	_RELEASE(pRT);
 	_RELEASE(pZRT);
 
-	HW.stats_manager.decrement_stats_rtarget(pSurface);
+	if (pSurface)
+		HW.stats_manager.decrement_stats_rtarget(pSurface);
 	_RELEASE(pSurface);
 #ifdef USE_DX11
 	_RELEASE(pUAView);

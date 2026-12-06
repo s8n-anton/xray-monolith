@@ -12,6 +12,8 @@
 #include "../../Include/xrAPI/xrAPI.h"          // pip DRender, the debug-line backend for the scope_debug world overlay
 #include "../../Include/xrRender/DebugRender.h" // pip IDebugRender::add_lines
 #include "../xrRender/SkeletonX.h"              // pip CSkeletonX for the skinned lens bone transform
+#include "svp_viewport_history.h"
+#include "../../xrEngine/svp_optic_profile.h"
 #include "svp_camera.h"                         // pip svpCamera + the hud geometry snapshot
 #include "svp_stats.h"                          // pip per-viewport render-stats overlay
 
@@ -113,9 +115,68 @@ void CRender::render_menu()
 
 extern u32 g_r;
 
+static SvpViewRoute current_svp_route()
+{
+	const auto& viewport = Device.m_SecondViewport;
+	return {viewport.GetSvpAdsSession(), scope_svp_enabled, viewport.electronic_sensor_active};
+}
+
+static void discard_svp_replay(CDSGraphManager& manager, CDetailManager* details)
+{
+	auto& graph = manager.RGraph;
+	graph.clear_graph<false>(graph.mapStaticPasses, 0);
+	graph.clear_graph<false>(graph.mapDynamicPasses, 0);
+	graph.mapHUD.clear();
+	graph.mapLOD.clear();
+	graph.mapStaticSorted.Wmark.clear();
+	graph.mapDynamicSorted.Wmark.clear();
+	graph.mapHUDSorted.Wmark.clear();
+
+	if (details && !ps_r__svp_skip_grass && ps_ssfx_grass_shadows.x <= 0)
+	{
+		for (auto& list : details->m_visibles)
+			for (auto& visible : list)
+				visible.clear_not_free();
+	}
+}
+
+static void reset_svp_history(CRenderTarget* main, CRenderTarget* scope)
+{
+	dlss::InvalidateHistory();
+	if (main)
+		main->m_taa_seed_history = true;
+	if (!scope)
+		return;
+
+	scope->m_taa_seed_history = true;
+	Device.matrices_previous[1] = Device.matrices[1];
+
+	const auto clear = [](const ref_rt& target, float r, float g, float b, float a)
+	{
+		if (target && target->pRT)
+		{
+			const FLOAT color[4] = {r, g, b, a};
+			HW.pContext->ClearRenderTargetView(target->pRT, color);
+		}
+	};
+	// Invalid depth rejects reprojected pixels from the old view.
+	clear(scope->rt_ssfx_prevPos, 0.f, 0.f, -0.001f, 0.f);
+	clear(scope->rt_ssfx_ao, 1.f, 1.f, 1.f, 1.f);
+	clear(scope->rt_ssfx_il, 0.f, 0.f, 0.f, 1.f);
+	clear(scope->rt_ssfx_ssr, 0.f, 0.f, 0.f, 1.f);
+	if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
+	{
+		const auto& fog = g_pGamePersistent->Environment().CurrentEnv->fog_color;
+		clear(scope->rt_ssfx_water, fog.x, fog.y, fog.z, 1.f);
+	}
+}
+
 void CRender::Render()
 {
     dlss::EndScene();
+    auto& viewport = Device.m_SecondViewport;
+    viewport.svp_image_ready = false;
+    viewport.svp_reflex_proxy_ok = false;
     GMBase.RGraph.mapHUDNativeUi.clear();
     GMBase.RGraph.mapGraWorldLasers.clear();
     GMBase.RGraph.mapGraHudLasers.clear();
@@ -235,48 +296,11 @@ void CRender::Render()
 	Device.m_SecondViewport.dual_accum = nullptr;
 	// pip double-pass, the captured graph renders once for the main viewport and, when a scope drives
 	// the SVP, a second time into TargetSVP, true_pip off keeps the single stock main pass
-	bool svp = Device.true_pip_on && Device.m_SecondViewport.IsScopeRenderActive();
-	// pip lock the adaptive SVP size at ADS-in (svp false -> true) from the disc learned on the last aim, so the
-	// target is sized once per aim and never resized mid-ADS (the live disc keeps learning for next time)
-	static bool s_prev_svp = false;
-	static bool s_prev_sensor = false;
-	const bool sensor_edge = Device.m_SecondViewport.electronic_sensor_active != s_prev_sensor;
-	s_prev_sensor = Device.m_SecondViewport.electronic_sensor_active;
-	static u32 s_disc_epoch = 0;
-	// an optic swap while aimed re-locks from the re-learned disc so the target resizes once for the
-	// new optic, the ads-in edge still owns the first lock
-	const bool disc_swap = (svp && Device.m_SecondViewport.svp_optic_epoch != s_disc_epoch);
-	if ((svp && (!s_prev_svp || sensor_edge)) || disc_swap)
-		Device.m_SecondViewport.svp_disc_applied = Device.m_SecondViewport.svp_disc_px;
-	s_disc_epoch = Device.m_SecondViewport.svp_optic_epoch;
-	const bool svp_edge = (svp != s_prev_svp) || sensor_edge;
-	s_prev_svp = svp;
-	// pip allocate the SVP target before the main pass derives the camera into it (lazy, only while a
-	// PiP scope is aimed, never when off)
-	if (svp)
-		EnsureTargetSVP();
-	// pip the lens content swaps at the scope edges, both taa histories seed from the current
-	// frame so the stale scene never ghosts through the resolve
-	if (svp_edge || disc_swap)
-	{
-		dlss::InvalidateHistory();
-		if (TargetMain)
-			TargetMain->m_taa_seed_history = true;
-		if (TargetSVP)
-			TargetSVP->m_taa_seed_history = true;
-		// the svp water reflection accumulator still holds the last scope session and its
-		// blend converges too slowly for the raise, a horizon tint start hides the stale box
-		if (TargetSVP && TargetSVP->rt_ssfx_water && g_pGamePersistent
-			&& g_pGamePersistent->Environment().CurrentEnv)
-		{
-			const Fvector3& fc = g_pGamePersistent->Environment().CurrentEnv->fog_color;
-			FLOAT cc[4] = {fc.x, fc.y, fc.z, 1.f};
-			HW.pContext->ClearRenderTargetView(TargetSVP->rt_ssfx_water->pRT, cc);
-		}
-	}
-	// creation can fail at VRAM exhaustion, fall back to the single stock pass this frame
-	if (svp && !TargetSVP)
-		svp = false;
+	const auto requestedRoute = current_svp_route();
+	bool svp = Device.true_pip_on && viewport.IsScopeRenderActive();
+	static SvpDiscResolution discResolution;
+	if (!svp)
+		discResolution.Reset();
 	// pip diag, an aimed weapon without an svp pass (y is nonzero even at hip, gate on x)
 	{
 		if (ps_r__svp_diag && Device.true_pip_on && !svp && g_pGamePersistent
@@ -317,8 +341,25 @@ void CRender::Render()
 	if (svp && Target != TargetMain)
 		TargetMain->SetActive();
 	svp_stats::section_begin(svp_stats::SEC_MAIN_GBUFFER);
-	renderGBuffer(!svp); // keep the priority-0 graph when an SVP pass follows
+	renderGBuffer(!svp);
 	svp_stats::section_end(svp_stats::SEC_MAIN_GBUFFER);
+	bool newTarget = false;
+	bool freshCamera = false;
+	if (svp && viewport.eyepiece.radius > EPS && requestedRoute == current_svp_route())
+	{
+		viewport.svp_disc_applied = discResolution.Lock(requestedRoute, viewport.svp_optic_epoch,
+			viewport.svp_disc_epoch, viewport.svp_disc_px);
+		newTarget = EnsureTargetSVP();
+		freshCamera = TargetSVP && svpCamera();
+	}
+	if (svp && !CanReplaySvp(freshCamera, requestedRoute, current_svp_route()))
+	{
+		discard_svp_replay(GMBase, Details);
+		svp = false;
+	}
+	static SvpViewportHistory viewportHistory;
+	if (viewportHistory.Advance(svp, Device.dwFrame, requestedRoute, viewport.svp_optic_epoch, newTarget))
+		reset_svp_history(TargetMain, TargetSVP);
 	if (svp)
 	{
 		// pip CPU-side cost probe for the SVP gbuffer, throttled log while r__svp_diag is on
@@ -515,22 +556,12 @@ void CRender::renderGBuffer(bool clearGraph)
 			// pip derive the scope lens then build the SVP camera (matrices[1]) while a PiP scope
 			// is aimed, zoom-0 tube sights have no zoom fov so ADS + a captured lens also qualifies
 			if (scope_svp_enabled && g_pGamePersistent &&
-				(g_pGamePersistent->m_pGShaderConstants->hud_params.y > 0.005f
+				(Device.true_pip_on || g_pGamePersistent->m_pGShaderConstants->hud_params.y > 0.005f
 					|| (g_pGamePersistent->m_pGShaderConstants->hud_params.x > 0.05f
 						&& !GMBase.RGraph.mapScopeHUDSorted.empty())))
 			{
 				deriveScopeLens();
-				// a culled weapon mid-aim re-arms the stale lens radius, m_W persists on its own
-				{
-					auto& vp = Device.m_SecondViewport;
-					if (vp.eyepiece.radius <= EPS && vp.dbg_eyepiece_r > EPS)
-					{
-						vp.eyepiece.radius = vp.dbg_eyepiece_r;
-						vp.objective.radius = vp.dbg_objective_r;
-					}
-				}
-				if (Device.m_SecondViewport.eyepiece.radius > EPS && TargetSVP)
-					svpCamera();
+
 			}
 			// pip [3DB] for aimed sights without a captured lens, reflex and irons keep 3d
 			// ballistics so the sight independent markers draw, the pip overlay owns the rest
@@ -801,6 +832,9 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 	if (svp)
 	{
 		svp_stats::section_begin(svp_stats::SEC_SVP_COMBINE);
+		const auto optic = ReadSvpOptics();
+		const bool replayLasers = CRenderTarget::CanUseNativeOpticalOverlay() &&
+			!optic.HasElectronicImage() && !optic.IsScreen() && !GMBase.RGraph.mapScopeHUDSorted.empty();
 		TargetSVP->SetActive();
 		if (RImplementation.o.ssfx_volumetric)
 			Target->phase_ssfx_volumetric_blur();
@@ -810,11 +844,15 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 			Target->phase_combine();
 		}
 
-		TargetSVP->phase_svp_capture(); // SVP combined color -> rt_secondVP, ready for the main lens
+		TargetSVP->phase_svp_capture(replayLasers);
+		auto& view = Device.m_SecondViewport;
+		view.svp_image_ready = true;
+		if (view.svp_sight_frame == Device.dwFrame && !view.electronic_sensor_active)
+			PublishSvpShotSight({view.svp_sight_pos, view.svp_sight_dir, view.svp_sight_frame,
+				view.svp_sight_session, view.svp_sight_revision, view.svp_sight_weapon});
 
 		// pip a hybrid magnifier draws the holo dot as a collimated proxy into the captured svp image
 		// so it magnifies and tracks, success gates the 1x main-view overlay suppression
-		Device.m_SecondViewport.svp_reflex_proxy_ok = false;
 		if (ps_r__svp_reflex_capture && ReadSvpOptics().CanCaptureReflex()
 			&& !GMBase.RGraph.mapReflexHUDSorted.empty()
 			&& !GMBase.RGraph.mapScopeHUDSorted.empty())

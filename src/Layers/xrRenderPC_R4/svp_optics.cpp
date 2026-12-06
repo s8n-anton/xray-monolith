@@ -150,36 +150,28 @@ void CRenderTarget::stamp_svp_corner_mask()
 	StateManager.SetColorWriteEnable(D3D_COLOR_WRITE_ENABLE_ALL);
 }
 
-// pip stash the SVP combined color in rt_secondVP so the scope lens can sample it
-void CRenderTarget::phase_svp_capture()
+bool CRenderTarget::draw_scope_lasers(const ref_rt& color, bool scopePerspective)
+{
+	auto& graph = RImplementation.GMBase;
+	if (graph.RGraph.mapGraWorldLasers.empty() && graph.RGraph.mapGraHudLasers.empty())
+		return false;
+
+	u_setrt(color, nullptr, nullptr, dlss::SceneDepth());
+	RCache.set_CullMode(CULL_CCW);
+	RCache.set_Stencil(FALSE);
+	RCache.set_ColorWriteEnable();
+	graph.r_dsgraph_render_scope_lasers(scopePerspective);
+	// The color will be sampled or copied by the lens path.
+	HW.pContext->OMSetRenderTargets(0, nullptr, nullptr);
+	return true;
+}
+
+// Store the finished SVP image after the scope's own temporal pass.
+void CRenderTarget::phase_svp_capture(bool replayLasers)
 {
 	PIX_EVENT(PHASE_SCOPE_SVP_CAPTURE);
-	if (ps_r__svp_dlss != 0)
-	{
-		// pip DLSS seam: assemble SvpDlssInputs from the SVP target + cached consts, then EvalSVP_DLSS (stub for now)
-		SvpDlssInputs in;
-		auto& vp = Device.m_SecondViewport;
-		in.viewport_id = 1; // stable SVP handle for DLSS history (main = 0), NOT the per-frame dwViewport
-		in.color_srv = rt_Generic_0->pTexture->get_SRView();
-		in.render_extent = { (u32)Width, (u32)Height };
-		in.depth_srv = rt_baseZB ? rt_baseZB->pTexture->get_SRView() : nullptr;
-		in.mvec_srv = rt_ssfx_motion_vectors->pTexture->get_SRView();
-		in.out_rtv = rt_secondVP->pRT;
-		in.out_uav = rt_secondVP->pUAView;
-		in.display_extent = { (u32)Width, (u32)Height }; // stub rt_secondVP follows the render extent, Ascii makes it display-res
-		in.view = Device.matrices[1].mView;
-		in.proj = Device.matrices[1].mProject;
-		in.view_proj.mul(Device.matrices[1].mProject, Device.matrices[1].mView);
-		in.prev_view = Device.matrices_previous[1].mView;
-		in.prev_proj = Device.matrices_previous[1].mProject;
-		in.prev_view_proj.mul(Device.matrices_previous[1].mProject, Device.matrices_previous[1].mView);
-		in.jitter_px = vp.svp_jitter_px;
-		in.near_plane = vp.svp_near; in.far_plane = vp.svp_far; in.fov = vp.svp_fov; in.aspect = vp.svp_aspect;
-		in.cam_pos = vp.svp_cam_pos; in.up = vp.svp_up; in.right = vp.svp_right; in.fwd = vp.svp_fwd;
-		in.reset = vp.dlss_reset_next.exchange(false);
-		EvalSVP_DLSS(in);
-		return;
-	}
+	if (replayLasers)
+		draw_scope_lasers(rt_Generic_0, true);
 	// pip near-field defocus, thermal falls through to the plain copy
 	if (svp_nearblur_pass()) return;
 	// rt_secondVP alpha is garbage (nothing writes it) and must stay UNREAD, the scope shaders sample
@@ -187,13 +179,7 @@ void CRenderTarget::phase_svp_capture()
 	HW.pContext->CopyResource(rt_secondVP->pSurface, rt_Generic_0->pSurface);
 }
 
-// pip DLSS-SR eval, a passthrough stub. TODO Ascii replaces the body with the Streamline eval,
-// the SvpDlssInputs signature and the seam call are frozen, no sl::/NGX symbols here
-void CRenderTarget::EvalSVP_DLSS(const SvpDlssInputs& in)
-{
-	// a real eval restores via Target->SetActive(true) then unbinds the CS stage, the copy needs none
-	HW.pContext->CopyResource(rt_secondVP->pSurface, rt_Generic_0->pSurface);
-}
+
 
 // Use camera rotation for pupil motion. The authored ADS offset belongs to the lens pose.
 static Fvector2 scope_pupil_motion()
@@ -304,7 +290,7 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind, u32 el
 		RImplementation.apply_object(N.pObject);
 		RImplementation.apply_lmaterial();
 
-		RCache.set_c("scope_svp", (int)Device.m_SecondViewport.IsScopeRenderActive());
+		RCache.set_c("scope_svp", int(Device.m_SecondViewport.svp_image_ready));
         extern float ps_r__svp_optical_glass;
         const auto glass = ReadSvpOptics().profile;
         float sky_mix = 0.f;
@@ -822,7 +808,7 @@ void CRenderTarget::phase_3DSSReticle(const ref_rt* legacy_scene)
 
 	// pip take the PiP path only when the active optic can drive the SVP, an optic that
 	// captures nothing falls through to the stock render_Reticle
-	const bool svp = Device.m_SecondViewport.IsScopeRenderActive() && RImplementation.TargetSVP;
+	const bool svp = Device.m_SecondViewport.svp_image_ready && RImplementation.TargetSVP;
 	const bool has_lens = !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && Device.m_SecondViewport.eyepiece.radius > EPS;
 	PublishSvpLensProjection(Device.true_pip_on && svp && has_lens ? current_lens_projection() : SvpLensProjection{},
 		Device.dwFrame);
@@ -977,8 +963,7 @@ void CRenderTarget::phase_3DSSReticle(const ref_rt* legacy_scene)
 						? g_pGamePersistent->m_pGShaderConstants->hud_params.x : 0.f;
 					// subscribe to the optic epoch, a swap under the jump threshold still re-learns the
 					// new optic's disc, the epoch is consumed only after a settled re-learn
-					static u32 s_disc_px_epoch = 0;
-					const bool disc_epoch_swap = (vpd.svp_optic_epoch != s_disc_px_epoch);
+					const bool disc_epoch_swap = (vpd.svp_optic_epoch != vpd.svp_disc_epoch);
 					if (disc > 1.f && disc == disc && rot > 0.999f) // settled, ignore NaN / degenerate
 					{
 						float& latched = vpd.svp_disc_px;
@@ -988,7 +973,7 @@ void CRenderTarget::phase_3DSSReticle(const ref_rt* legacy_scene)
 						else if (disc < latched * 0.85f)               // big drop, swapped to a smaller optic
 							latched = disc;
 						if (latched != prev_latched) { if (ps_r__svp_stats) ++svp_stats_disc_latch; svp_ledger_disc_latch = 1; } // overlay + ledger proof the latch moved
-						s_disc_px_epoch = vpd.svp_optic_epoch;
+						vpd.svp_disc_epoch = vpd.svp_optic_epoch;
 					}
 					extern int ps_r__svp_diag;
 					static u32 s_svpres_t = 0;
@@ -1075,10 +1060,12 @@ void CRenderTarget::phase_3DSSReticle(const ref_rt* legacy_scene)
 	}
 
 	// legacy 3D-fake / fake-SVP reticle, the stock path when true_pip is off
-	HW.pContext->CopyResource(rt_Generic_2->pTexture->surface_get(), RImplementation.Target->rt_Position->pTexture->surface_get());
+	HW.pContext->CopyResource(rt_Generic_2->pSurface, RImplementation.Target->rt_Position->pSurface);
 
     const auto& scene = legacy_scene ? *legacy_scene : rt_Generic_0;
-    HW.pContext->CopyResource(rt_Generic_temp->pTexture->surface_get(), scene->pTexture->surface_get());
+    HW.pContext->CopyResource(rt_Generic_temp->pSurface, scene->pSurface);
+    // Only the lens reads this scratch copy. The main reconstruction input stays laser-free.
+    const bool scopedLasers = legacy_scene && draw_scope_lasers(rt_Generic_temp, false);
 
     if (legacy_scene)
         u_setrt(rt_Generic_0, nullptr, nullptr, dlss::SceneDepth());
@@ -1092,6 +1079,8 @@ void CRenderTarget::phase_3DSSReticle(const ref_rt* legacy_scene)
 	if (nvg_scope_mark_ready)
 		RCache.set_RT(rt_gra_nvg_scope_mark->pRT, 3);
 	RImplementation.render_Reticle();
+	if (scopedLasers)
+		HW.pContext->CopyResource(rt_Generic_temp->pSurface, scene->pSurface);
 	if (nvg_scope_mark_ready)
 		RCache.set_RT(nullptr, 3);
 

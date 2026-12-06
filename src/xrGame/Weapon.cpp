@@ -378,7 +378,7 @@ void CWeapon::UpdateZoomParams() {
 
 	// pip svp scopes may author true magnifications directly, engine derives the 75 base factors
 	m_zoom_params.m_bSvpAuthoredMin = false;
-	if (m_zoomtype == 0 && scope_svp_enabled >= 2 && g_svp_authored_mags && SvpMagsEligible())
+	if (m_zoomtype == 0 && Device.true_pip_supported && scope_svp_enabled >= 2 && g_svp_authored_mags && SvpMagsEligible())
 	{
 		const bool scope_attached = (ALife::eAddonPermanent != m_eScopeStatus
 			&& 0 != (m_flagsAddOnState & CSE_ALifeItemWeapon::eWeaponAddonScope) && m_scopes.size());
@@ -545,7 +545,6 @@ void CWeapon::SetZoomType(u8 new_zoom_type)
         funct(this->lua_game_object(), previous_zoom_type, m_zoomtype);
     }
 
-	Device.m_SecondViewport.dlss_reset_next = true; // pip DLSS history reset on magnification change (logic thread)
 	UpdateSecondVP(); // pip re-evaluate SVP activation when the zoom type changes
 }
 
@@ -2664,7 +2663,7 @@ void CWeapon::UpdateHudAdditional(Fmatrix& trans)
 		}
 		
 		float factor;
-		
+
 		if (idx == 4 || last_idx == 4)
 			factor = Device.fTimeDelta / m_fSafeModeRotateTime;
 		else

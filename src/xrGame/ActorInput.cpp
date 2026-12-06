@@ -470,7 +470,7 @@ void CActor::IR_OnMouseMove(int dx, int dy)
 	// pip when the SVP is active the main view stays wide, so first-eye sensitivity must track the SVP
 	// zoom fov instead of C->f_fov, off (no SVP) keeps the stock C->f_fov so mouse feel is unchanged
 	float ratio = C->f_fov / g_fov;
-	if (cam_active == eacFirstEye && Device.true_pip_on && Device.m_SecondViewport.IsSVPActive())
+	if (cam_active == eacFirstEye && Device.IsTruePipAdsActive())
 	{
 		// the curve exponent shapes the zoom response, 1 rides the svp fov, 0 goes flat,
 		// the multiplier trims the whole scoped feel

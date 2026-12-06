@@ -1021,13 +1021,21 @@ bool ReadSvpLensProjection(SvpLensProjection& lens, u32 frame)
 
 void CSecondVPParams::SetSVPActive(bool bState) //--#SM+#-- +SecondVP+
 {
-	if (bState && !isActive)
-		dlss_reset_next = true; // pip DLSS history reset on ADS-in (logic thread)
-	if (!bState && isActive)
-		svp_recoil_until.store(0, std::memory_order_relaxed);
-	isActive = bState;
+	if (bState != IsSVPActive())
+	{
+		if (!bState)
+			svp_recoil_until.store(0, std::memory_order_relaxed);
+		svp_ads_session.fetch_add(1, std::memory_order_release);
+	}
 	if (g_pGamePersistent != NULL)
-		g_pGamePersistent->m_pGShaderConstants->m_blender_mode.z = (isActive ? 1.0f : 0.0f);
+		g_pGamePersistent->m_pGShaderConstants->m_blender_mode.z = (bState ? 1.0f : 0.0f);
+}
+
+bool CRenderDevice::IsTruePipAdsActive() const
+{
+	extern int scope_svp_enabled;
+	// Camera and input run before the renderer updates true_pip_on for this frame.
+	return true_pip_supported && scope_svp_enabled && m_SecondViewport.IsSVPActive();
 }
 
 bool CSecondVPParams::IsSVPFrame() //--#SM+#-- +SecondVP+

@@ -173,7 +173,8 @@ void CWeapon::UpdateSecondVP()
 	CActor* pActor = smart_cast<CActor*>(H_Parent());
     const auto launcher = cast_weapon_magazined_w_grenade();
     const bool grenade_mode = launcher && launcher->GetGrenadeLauncherMode();
-    const bool use_profile = scope_svp_enabled && !grenade_mode;
+    const bool true_pip = Device.true_pip_supported && scope_svp_enabled;
+    const bool use_profile = true_pip && !grenade_mode;
     const shared_str weapon = use_profile ? cNameSect() : shared_str();
     const shared_str scope = use_profile && ScopeAttachable() && IsScopeAttached()
         ? GetScopeName() : shared_str();
@@ -187,6 +188,20 @@ void CWeapon::UpdateSecondVP()
         previous_scope = scope;
         previous_weapon = weapon;
     }
+    auto& sensor = Device.m_SecondViewport;
+    static shared_str last_weapon, last_scope;
+    static int last_zoom_type = -1;
+    static bool last_grenade_mode = false;
+    if (sensor.svp_weapon_id != ID() || last_weapon != weapon || last_scope != scope ||
+        last_zoom_type != m_zoomtype || last_grenade_mode != grenade_mode)
+    {
+        ++sensor.svp_weapon_revision;
+        sensor.svp_weapon_id = ID();
+        last_weapon = weapon;
+        last_scope = scope;
+        last_zoom_type = m_zoomtype;
+        last_grenade_mode = grenade_mode;
+    }
     auto live_profile = profile;
     extern bool svp_detect_active(SLensDetection&);
     SLensDetection measured;
@@ -196,11 +211,10 @@ void CWeapon::UpdateSecondVP()
         if (live_profile.objective_mm <= EPS)
             live_profile.objective_mm = measured.mm;
     }
-    if (scope_svp_enabled)
+    if (true_pip)
         PublishSvpOpticProfile(live_profile, Device.dwFrame);
     extern Fvector4 ps_s3ds_param_3;
     extern int ps_markswitch_current;
-    auto& sensor = Device.m_SecondViewport;
     const int image = int(ps_s3ds_param_3.x), panel = int(ps_s3ds_param_3.y);
     const bool screen_on = image == 1 ? ps_markswitch_current == 0 : image >= 2 && ps_markswitch_current < 2;
     const bool live_sensor_pose = IsZoomed() ? (image >= 2 && m_zoomtype != 0) : ps_r__svp_electronic_live != 0;
@@ -210,7 +224,7 @@ void CWeapon::UpdateSecondVP()
     sensor.electronic_sensor_requested = !grenade_mode && live_sensor_pose && scope_svp_enabled &&
         Device.true_pip_supported && (panel == int(SvpReticleType::Screen) || panel == int(SvpReticleType::FlatScreen)) && screen_on &&
         pActor->cam_Active() == pActor->cam_FirstEye() && GetState() != eHidden;
-	if (!scope_svp_enabled)
+	if (!true_pip)
 	{
 		// legacy fake-SVP, stock activation condition unchanged
 		Device.m_SecondViewport.SetSVPActive(m_zoomtype == 0 && pActor->cam_Active() == pActor->cam_FirstEye() && IsSecondVPZoomPresent() && m_zoom_params.m_fZoomRotationFactor > 0.05f);
@@ -302,14 +316,13 @@ void CWeapon::UpdateSecondVP()
 		vp.eye_ray_pos.set(pActor->cam_FirstEye()->vPosition);
 		vp.eye_ray_dir.set(pActor->cam_FirstEye()->vDirection);
 		float zero_eff = g_svp_zero;
-		if (g_svp_zero > 0.f && vp.IsSVPActive() && vp.svp_sight_ok)
+		SvpShotSight sight;
+		if (g_svp_zero > 0.f && vp.IsSVPActive() &&
+			ReadSvpShotSight(sight, Device.dwFrame, vp.GetSvpAdsSession(), vp.svp_weapon_revision, ID()))
 		{
-			// the published sight line, never the render scratch (zeroes at frame start mid tick)
-			Fvector so = vp.svp_sight_pos;
-			Fvector sd = vp.svp_sight_dir;
-			collide::rq_result RQ;
-			if (Level().ObjectSpace.RayPick(so, sd, g_svp_zero, collide::rqtBoth, RQ, H_Parent()))
-				zero_eff = _max(RQ.range, 2.f);
+			collide::rq_result hit;
+			if (Level().ObjectSpace.RayPick(sight.position, sight.direction, g_svp_zero, collide::rqtBoth, hit, H_Parent()))
+				zero_eff = _max(hit.range, 2.f);
 		}
 		vp.fire_ray_zero = zero_eff;
 		vp.fire_ray_frame = Device.dwFrame;
@@ -320,27 +333,30 @@ void CWeapon::UpdateSecondVP()
 bool CWeapon::GetSVPCameraMatrix()
 {
 	auto& vp = Device.m_SecondViewport;
-	return vp.svp_sight_ok && vp.svp_lens_r > EPS && Device.dwFrame - vp.svp_sight_frame < 8;
+	return vp.svp_sight_ok && vp.svp_sight_weapon == ID() && vp.svp_sight_revision == vp.svp_weapon_revision &&
+		vp.svp_lens_r > EPS && Device.dwFrame - vp.svp_sight_frame < 8;
 }
 
 // pip zeroing, the shot converges onto the sight line at the ranged zero, then the tracer
 // ring records the final departure ray, called from CActor::g_fireParams
-void svp_apply_zero_and_trace(const SPickParam& pp, Fvector& fire_pos, Fvector& fire_dir)
+void svp_apply_zero_and_trace(CWeapon* weapon, const SPickParam& pp, Fvector& fire_pos, Fvector& fire_dir)
 {
 	// pip zeroing, the shot converges onto the sight line at the ranged zero (0 disables)
 	const float g_svp_zero = SvpZeroLimit();
 	auto& vp = Device.m_SecondViewport;
-	if (g_svp_zero > 0.f && Device.true_pip_on && vp.IsSVPActive() && vp.svp_sight_ok)
+	SvpShotSight sight;
+	if (weapon && !pp.barrel_blocked && g_svp_zero > 0.f && Device.true_pip_on && vp.IsSVPActive() &&
+		ReadSvpShotSight(sight, Device.dwFrame, vp.GetSvpAdsSession(), vp.svp_weapon_revision, weapon->ID()))
 	{
-		const float zero_m = (vp.fire_ray_zero > 0.f) ? vp.fire_ray_zero : g_svp_zero;
-		// scoped shots depart the muzzle, the stock ray stays when the barrel is blocked
-		if (!pp.barrel_blocked && vp.muzzle_pos.square_magnitude() > EPS)
-			fire_pos.set(vp.muzzle_pos);
-		// the stable published sight line
-		Fvector so = vp.svp_sight_pos;
-		Fvector axis = vp.svp_sight_dir;
+		float zero_m = g_svp_zero;
+		collide::rq_result hit;
+		if (Level().ObjectSpace.RayPick(sight.position, sight.direction, zero_m, collide::rqtBoth, hit, weapon->H_Parent()))
+			zero_m = _max(hit.range, 2.f);
+		const auto& muzzle = weapon->get_LastFP();
+		if (muzzle.square_magnitude() > EPS)
+			fire_pos.set(muzzle);
 		Fvector zero_pt;
-		zero_pt.mad(so, axis, zero_m);
+		zero_pt.mad(sight.position, sight.direction, zero_m);
 		Fvector d;
 		d.sub(zero_pt, fire_pos);
 		if (d.magnitude() > 1.f)

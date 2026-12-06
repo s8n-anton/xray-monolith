@@ -9,21 +9,23 @@
 // field name, device.h includes this just before CRenderDevice and aliases it back inside
 class ENGINE_API CSecondVPParams //--#SM+#-- +SecondVP+
 {
-	bool isActive; // Oeaa aeoeaaoee ?aiaa?a ai aoi?ie au?ii?o
+	// The low bit is ADS activity; every transition advances the session.
+	std::atomic<u32> svp_ads_session{0};
 	u8 frameDelay;  // Ia eaeii eaa?a n iiiaioa i?ioeiai ?aiaa?a ai aoi?ie au?ii?o iu ia?i?i iiaue
 					  //(ia ii?ao auou iaiuoa 2 - ea?aue aoi?ie eaa?, ?ai aieuoa oai aieaa ieceee FPS ai aoi?ii au?ii?oa)
 
 public:
 	bool isCamReady; // Oeaa aioiaiinoe eaia?u (FOV, iiceoey, e o.i) e ?aiaa?o aoi?iai au?ii?oa
 
-	IC bool IsSVPActive() { return isActive; }
+	IC u32 GetSvpAdsSession() const { return svp_ads_session.load(std::memory_order_acquire); }
+	IC bool IsSVPActive() const { return (GetSvpAdsSession() & 1u) != 0; }
     // Render-only activity must not enable ADS sensitivity, camera effects or ballistic zeroing.
     bool electronic_sensor_requested = false;
     bool electronic_sensor_active = false;
     bool electronic_sensor_visible = false;
     bool electronic_sensor_reference_ready = false;
     u32 electronic_sensor_frame = 0;
-    IC bool IsScopeRenderActive() const { return isActive || electronic_sensor_active; }
+    IC bool IsScopeRenderActive() const { return IsSVPActive() || electronic_sensor_active; }
 	void SetSVPActive(bool bState);
 	bool    IsSVPFrame();
 
@@ -48,9 +50,8 @@ public:
 	// svpCamera tail (render thread, written then read same frame) for the eval inputs
 	float svp_near = 0.f, svp_far = 0.f, svp_fov = 0.f, svp_aspect = 1.f;
 	Fvector svp_cam_pos = {}, svp_up = {}, svp_right = {}, svp_fwd = {};
-	Fvector2 svp_jitter_px = {}; // raw sub-pixel jitter baked into matrices[1].mProject, {0,0} at gate 0
-	bool m_lens_prev_valid = false; // render-thread edge state for the lens-appears reset trigger
 
+	u32 svp_disc_epoch = u32(-1);
 	float svp_disc_px = 0.f; // pip on-screen eyepiece disc diameter (px), learned in the lens composite
 	float svp_disc_applied = 0.f; // pip disc px the SVP target is sized to, locked at ADS-in so it never resizes mid-ADS
 	float svp_panel_aspect = 1.f; // pip flat-panel lens W:H from the lens AABB (1 = round/square scope)
@@ -67,7 +68,12 @@ public:
 	Fvector svp_sight_pos = {};
 	Fvector svp_sight_dir = {};
 	bool svp_sight_ok = false;
-	u32 svp_sight_frame = 0; // publish frame, staleness gates the svp readiness
+	u32 svp_sight_frame = 0;
+	u16 svp_sight_weapon = u16(-1);
+	u32 svp_sight_revision = 0;
+	u32 svp_sight_session = 0;
+	u16 svp_weapon_id = u16(-1);
+	u32 svp_weapon_revision = 0;
 	float svp_lens_r = 0.f; // stable lens radius published with the sight line, logic reads it for activation
 	u32 svp_optic_epoch = 0; // pip optic identity counter, bumps on a lens visual or radius change, subscribers reseed
 	// pip resolved per-optic optics inputs, the bus fills these once at the lens derive so one
@@ -102,10 +108,6 @@ public:
 	FireTrace fire_traces[16] = {};
 	u32 fire_trace_head = 0;
 
-	// history reset for the eval, set by the triggers (logic + render threads), consumed render-side
-	// at the seam via exchange, atomic because the logic-thread writers race the render-thread read
-	std::atomic<bool> dlss_reset_next{ false };
-
 	// set by the double-pass, read by the hybrid IsSVPFrame when true_pip is on
 	bool m_render_pass_is_svp = false;
 
@@ -115,6 +117,7 @@ public:
 
 	// pip set true only when the collimated reflex proxy drew into rt_secondVP this frame
 	bool svp_reflex_proxy_ok = false;
+	bool svp_image_ready = false; // Set after this frame captures rt_secondVP.
 
 	// pip set only around the SVP water surface draw, makes ssfx_issvp read 0 so the SSS water shader
 	// uses the SVP reflection instead of its flat-scope fallback (ssfx_water.ps reflection = turbidity)

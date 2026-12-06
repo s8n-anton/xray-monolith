@@ -1523,10 +1523,10 @@
 		<text>При 0 используются ступени, заданные для прицела. Чем выше значение, тем мельче шаг регулировки.</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_render_scale">
-		<text>Масштаб рендера линзы (DLSS)</text>
+		<text>Масштаб разрешения прицела (r__svp_render_scale)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_render_scale_desc">
-		<text>Масштаб разрешения изображения в линзе. Действует при включённом DLSS для прицела. Применяется после перезапуска рендера.</text>
+		<text>Множитель разрешения изображения в прицеле. Меньшие значения снижают нагрузку на видеокарту.</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_dlss">
 		<text>DLSS для прицела (экспериментально)</text>

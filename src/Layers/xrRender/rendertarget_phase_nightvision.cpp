@@ -77,7 +77,7 @@ void CRenderTarget::phase_nightvision()
 #if defined(USE_DX11)
     HW.pContext->CopyResource(PostprocessSource()->pSurface, dest_rt->pSurface);
 #else
-	HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), dest_rt->pTexture->surface_get());
+	HW.pContext->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
 #endif
 #endif
 };
@@ -135,7 +135,7 @@ void CRenderTarget::phase_fakescope()
 #if defined(USE_DX11)
     HW.pContext->CopyResource(PostprocessSource()->pSurface, dest_rt->pSurface);
 #else
-	HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), dest_rt->pTexture->surface_get());
+	HW.pContext->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
 #endif
 #else
 	//Main pass (we avoid write-read from the same buffer)
@@ -284,7 +284,7 @@ void CRenderTarget::phase_heatvision()
 #endif
     HW.pContext->CopyResource(PostprocessSource()->pSurface, dest_rt->pSurface);
 #else
-	HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), dest_rt->pTexture->surface_get());
+	HW.pContext->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
 #endif
 #endif
 };

@@ -4,11 +4,9 @@
 #include <functional> // pip draw_scope phase bind callback
 #include "../xrRender/ColorMapManager.h"
 #include "../xrRender/light_db.h"
-#include "SvpDlss.h" // pip SVP DLSS-SR input contract
 class light;
 
-// pip SVP scene render extent for the color/depth/MV targets, full display-res (svp_height) at gate 0
-// so r__svp_render_scale is inert until the DLSS scaffolding is active (r__svp_dlss != 0)
+// SVP scene extent before projection overscan and target alignment.
 u32 svp_render_extent();
 
 //#define DU_SPHERE_NUMVERTEX 92
@@ -293,20 +291,20 @@ public:
 	ref_rt rt_svp_main_copy;
 	// taa history seeds from the current frame on the next resolve, true at creation and on scope edges
 	bool m_taa_seed_history = true;
-	bool m_svp_dlss_built = false; // pip this SVP target was built with the DLSS gate on (toggle-recreate key)
+	bool m_svp_allocation_failed = false;
 	void EnsureScopeShaders();
 	void phase_scope_debug(); // pip draw the scope debug overlay (main+SVP views, ssfx, smap), main only
 
 	//	Igor: for async screenshots
-	ID3DTexture2D* t_ss_async; //32bit		(r,g,b,a) is situated in the system memory
+	ID3DTexture2D* t_ss_async = nullptr; //32bit		(r,g,b,a) is situated in the system memory
 
 	// Textures
-	ID3DTexture3D* t_material_surf;
+	ID3DTexture3D* t_material_surf = nullptr;
 	ref_texture t_material;
 
-	ID3DTexture2D* t_noise_surf [TEX_jitter_count];
+	ID3DTexture2D* t_noise_surf [TEX_jitter_count]{};
 	ref_texture t_noise [TEX_jitter_count];
-	ID3DTexture2D* t_noise_surf_mipped;
+	ID3DTexture2D* t_noise_surf_mipped = nullptr;
 	ref_texture t_noise_mipped;
 private:
 	// OCCq
@@ -379,17 +377,17 @@ private:
 	ref_geom g_accum_omnipart;
 	ref_geom g_accum_volumetric;
 
-	ID3DVertexBuffer* g_accum_point_vb;
-	ID3DIndexBuffer* g_accum_point_ib;
+	ID3DVertexBuffer* g_accum_point_vb = nullptr;
+	ID3DIndexBuffer* g_accum_point_ib = nullptr;
 
-	ID3DVertexBuffer* g_accum_omnip_vb;
-	ID3DIndexBuffer* g_accum_omnip_ib;
+	ID3DVertexBuffer* g_accum_omnip_vb = nullptr;
+	ID3DIndexBuffer* g_accum_omnip_ib = nullptr;
 
-	ID3DVertexBuffer* g_accum_spot_vb;
-	ID3DIndexBuffer* g_accum_spot_ib;
+	ID3DVertexBuffer* g_accum_spot_vb = nullptr;
+	ID3DIndexBuffer* g_accum_spot_ib = nullptr;
 
-	ID3DVertexBuffer* g_accum_volumetric_vb;
-	ID3DIndexBuffer* g_accum_volumetric_ib;
+	ID3DVertexBuffer* g_accum_volumetric_vb = nullptr;
+	ID3DIndexBuffer* g_accum_volumetric_ib = nullptr;
 
 	// Bloom
 	ref_geom g_bloom_build;
@@ -514,10 +512,11 @@ public:
 	void phase_heatvision(); //--DSR-- HeatVision
 	void phase_3DSSReticle_temporal();
 	void phase_3DSSReticle(const ref_rt* legacy_scene = nullptr); // Redotix99: for 3D Shader Based Scopes
-	void phase_svp_capture(); // pip copy the SVP combined color into rt_secondVP for the lens to sample
+	static bool CanUseNativeOpticalOverlay();
+	bool draw_scope_lasers(const ref_rt& color, bool scopePerspective);
+	void phase_svp_capture(bool replayLasers);
 	bool svp_nearblur_pass(); // pip near-field defocus dispatch, true when it ran else the caller copies
 	void draw_scope(ref_shader se, std::function<void()> bind, u32 element = 0); // pip render the scope lens meshes forcing se per phase
-	void EvalSVP_DLSS(const SvpDlssInputs& in); // pip DLSS-SR eval, bilinear-passthrough stub for now (Task 7)
 	void draw_eyepiece_depth();
 	void draw_reflex();
 	bool draw_reflex_proxy(); // pip collimated reflex proxy drawn into rt_secondVP after capture, returns true only on a proven draw

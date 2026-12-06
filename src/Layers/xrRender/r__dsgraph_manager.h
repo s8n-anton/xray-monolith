@@ -156,6 +156,7 @@ public:
 	void r_dsgraph_extract_native_ui();
 	void r_dsgraph_render_native_ui(bool renderHudUi);
 	void r_dsgraph_extract_native_lasers();
+	void r_dsgraph_render_scope_lasers(bool scopePerspective);
 	void r_dsgraph_render_native_lasers(bool world, bool hud);
 #endif
 	void r_dsgraph_render_hud(bool _clear = true);

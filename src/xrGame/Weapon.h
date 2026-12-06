@@ -94,12 +94,12 @@ public:
 
 	IC float GetZRotatingFactor()    const { return m_zoom_params.m_fZoomRotationFactor; }
 	// pip when scope_svp_enabled the SVP zoom comes from the live zoom factor, else the legacy scope_lense_fov key
-	IC float GetSecondVPZoomFactor() const { return scope_svp_enabled ? GetZoomFactor() : m_zoom_params.m_fSecondVPFovFactor; }
+	IC float GetSecondVPZoomFactor() const { return Device.true_pip_supported && scope_svp_enabled ? GetZoomFactor() : m_zoom_params.m_fSecondVPFovFactor; }
 	// pip on -> a real captured ocular is the presence signal, zoom-0 tube sights (1x thermal/nv)
 	// re-image at 1x instead of falling to the fake screen-window path. off -> legacy test, unchanged
 	float IsSecondVPZoomPresent()
 	{
-		if (!scope_svp_enabled)
+		if (!Device.true_pip_supported || !scope_svp_enabled)
 			return GetSecondVPZoomFactor() > 0.005f;
 		return GetSVPCameraMatrix();
 	}
@@ -438,7 +438,7 @@ public:
 
 	virtual float GetMinScopeZoomFactor() const;
 	// pip true svp scopes derive their zoom floor in the authored 75 base so the bottom detent renders 1x
-	virtual bool SvpDetentBase() const { return g_svp_zoom_base && scope_svp_enabled >= 2 && m_zoom_params.m_bUseDynamicZoom && !m_UIScope; }
+	virtual bool SvpDetentBase() const { return g_svp_zoom_base && Device.true_pip_supported && scope_svp_enabled >= 2 && m_zoom_params.m_bUseDynamicZoom && !m_UIScope; }
 	// pip whether this weapon class may take authored magnifications
 	virtual bool SvpMagsEligible() const { return true; }
 	virtual void ZoomInc();
