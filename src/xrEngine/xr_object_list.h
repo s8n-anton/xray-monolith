@@ -16,12 +16,14 @@ private:
 	typedef xr_vector<CObject*> Objects;
 
 private:
-    Objects force_destroy_queue;
+    void ProcessDestroyQueueImpl(Objects& queue, size_t limit = size_t(-1));
+	Objects force_destroy_queue;
 	Objects destroy_queue;
 	Objects objects_active;
 	Objects objects_sleeping;
 	Objects m_crows[2];
 	u32 m_owner_thread_id;
+	bool m_processing_destroy_queue = false;
 
 public:
 	typedef xr_delegate<void(CObject*)> RELCASE_CALLBACK;
@@ -67,7 +69,7 @@ public:
 	void SingleUpdate(CObject* O);
 	void Update(bool bForce);
     void ProcessDestroyQueue();
-    void ProcessDestroyQueueImpl(Objects& queue);
+    void FlushDestroyQueues();
     void ClearProcessDestroyQueueFromDevice();
 
 	void net_Register(CObject* O);

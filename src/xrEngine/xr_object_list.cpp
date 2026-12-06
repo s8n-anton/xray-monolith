@@ -34,8 +34,7 @@ CObjectList::~CObjectList()
 {
 	R_ASSERT(objects_active.empty());
 	R_ASSERT(objects_sleeping.empty());
-    ProcessDestroyQueueImpl(force_destroy_queue);
-    ProcessDestroyQueueImpl(destroy_queue);
+    FlushDestroyQueues();
     R_ASSERT(destroy_queue.empty());
     R_ASSERT(force_destroy_queue.empty());
 	//. R_ASSERT ( map_NETID.empty() );
@@ -276,48 +275,76 @@ void CObjectList::Update(bool bForce)
 
 void CObjectList::ProcessDestroyQueue()
 {
-    ProcessDestroyQueueImpl(destroy_queue);
+    constexpr size_t destroy_max_per_frame = 4;
+    const bool running_level = g_pGameLevel && g_pGameLevel->bReady;
+    ProcessDestroyQueueImpl(destroy_queue, running_level ? destroy_max_per_frame : size_t(-1));
 }
 
-void CObjectList::ProcessDestroyQueueImpl(Objects& queue)
+void CObjectList::FlushDestroyQueues()
 {
-    if (!queue.empty())
+    while (!m_processing_destroy_queue && (!force_destroy_queue.empty() || !destroy_queue.empty()))
     {
-        PROF_EVENT("CObjectList::Update/destroy_queue");
-        for (int it = queue.size() - 1; it >= 0; it--)
+        ProcessDestroyQueueImpl(force_destroy_queue);
+        ProcessDestroyQueueImpl(destroy_queue);
+    }
+}
+
+void CObjectList::ProcessDestroyQueueImpl(Objects& queue, size_t limit)
+{
+    if (queue.empty() || m_processing_destroy_queue)
+        return;
+
+    PROF_EVENT("CObjectList::Update/destroy_queue");
+    m_processing_destroy_queue = true;
+
+    constexpr size_t inline_batch_size = 32;
+    CObject* inline_batch[inline_batch_size];
+    Objects large_batch;
+    const size_t count = std::min<size_t>(queue.size(), limit);
+    const auto first = queue.end() - count;
+    auto* batch = inline_batch;
+    if (count > inline_batch_size)
+    {
+        large_batch.assign(first, queue.end());
+        batch = large_batch.data();
+    }
+    else
+        std::copy(first, queue.end(), inline_batch);
+
+    // net_Destroy and relcase callbacks can append to either queue.
+    queue.erase(first, queue.end());
+    for (size_t index = count; index-- > 0;)
+    {
+        auto* obj = batch[index];
+        for (const auto oit : objects_active)
+            oit->net_Relcase(obj);
+
+        for (const auto oit : objects_sleeping)
+            oit->net_Relcase(obj);
+
+        if (Sound)
+            Sound->object_relcase(obj);
+
+        auto It = m_relcase_callbacks.begin();
+        auto Ite = m_relcase_callbacks.end();
+        for (; It != Ite; ++It)
         {
-            auto obj = queue[it];
-            for (const auto oit : objects_active)
-                oit->net_Relcase(obj);
-
-            for (const auto oit : objects_sleeping)
-                oit->net_Relcase(obj);
-
-            if (Sound)
-                Sound->object_relcase(obj);
-
-            auto It = m_relcase_callbacks.begin();
-            auto Ite = m_relcase_callbacks.end();
-            for (; It != Ite; ++It)
-            {
-                VERIFY(*(*It).m_ID == (It - m_relcase_callbacks.begin()));
-                (*It).m_Callback(obj);
-            }     
-
-            if (g_hud)
-                g_hud->net_Relcase(obj);
-
-#ifdef DEBUG
-            if (debug_destroy)
-                Msg("Destroying object[%x][%x] [%d][%s] frame[%d]", fast_dynamic_cast<void*>(obj), obj, obj->ID(), *obj->cName(), Device.dwFrame);
-#endif // DEBUG
-
-            obj->net_Destroy();
-            Destroy(obj);
+            VERIFY(*(*It).m_ID == (It - m_relcase_callbacks.begin()));
+            (*It).m_Callback(obj);
         }
 
-        queue.clear();
+        if (g_hud)
+            g_hud->net_Relcase(obj);
+
+#ifdef DEBUG
+        if (debug_destroy)
+            Msg("Destroying object[%x][%x] [%d][%s] frame[%d]", fast_dynamic_cast<void*>(obj), obj, obj->ID(), *obj->cName(), Device.dwFrame);
+#endif // DEBUG
+
+        obj->net_Destroy();
+        Destroy(obj);
     }
+    m_processing_destroy_queue = false;
 }
 
 void CObjectList::net_Register(CObject* O)
@@ -446,8 +473,7 @@ void CObjectList::ClearProcessDestroyQueueFromDevice()
 void CObjectList::Unload()
 {
     ClearProcessDestroyQueueFromDevice();
-    ProcessDestroyQueueImpl(force_destroy_queue);
-    ProcessDestroyQueueImpl(destroy_queue);
+    FlushDestroyQueues();
 
 	if (objects_sleeping.size() || objects_active.size())
 		Msg("! objects-leaked: %d", objects_sleeping.size() + objects_active.size());

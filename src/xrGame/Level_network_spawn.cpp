@@ -87,6 +87,10 @@ void CLevel::g_cl_Spawn(LPCSTR name, u8 rp, u16 flags, Fvector pos)
 
 void CLevel::g_sv_Spawn(CSE_Abstract* E)
 {
+	// An entity can come online again before its previous client object is destroyed.
+	if (const auto* previous = Objects.net_Find(E->ID); previous && previous->getDestroy())
+		Objects.FlushDestroyQueues();
+
 #ifdef DEBUG_MEMORY_MANAGER
 	size_t							E_mem = 0;
 	if (g_bMEMO)	{
