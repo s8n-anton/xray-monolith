@@ -71,7 +71,7 @@ void CRenderTarget::phase_nightvision()
 #if defined(USE_DX11)
     HW.pContext->CopyResource(PostprocessSource()->pSurface, dest_rt->pSurface);
 #else
-	HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), dest_rt->pTexture->surface_get());
+	HW.pContext->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
 #endif
 #endif
 };
@@ -129,7 +129,7 @@ void CRenderTarget::phase_fakescope()
 #if defined(USE_DX11)
     HW.pContext->CopyResource(PostprocessSource()->pSurface, dest_rt->pSurface);
 #else
-	HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), dest_rt->pTexture->surface_get());
+	HW.pContext->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
 #endif
 #else
 	//Main pass (we avoid write-read from the same buffer)
@@ -232,7 +232,7 @@ void CRenderTarget::phase_heatvision()
 #if defined(USE_DX11)
     HW.pContext->CopyResource(PostprocessSource()->pSurface, dest_rt->pSurface);
 #else
-	HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), dest_rt->pTexture->surface_get());
+	HW.pContext->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
 #endif
 #endif
 };
@@ -241,7 +241,7 @@ void CRenderTarget::phase_heatvision()
 #if defined(USE_DX11)	//  Redotix99: for 3D Shader Based Scopes 		(sorry for using the nightvision phase file)
 void CRenderTarget::phase_3DSSReticle(const ref_rt* scene)
 {
-	HW.pContext->CopyResource(rt_Generic_2->pTexture->surface_get(), RImplementation.Target->rt_Position->pTexture->surface_get());
+	HW.pContext->CopyResource(rt_Generic_2->pSurface, RImplementation.Target->rt_Position->pSurface);
 
 	HW.pContext->CopyResource(rt_Generic_temp->pSurface, (scene ? *scene : rt_Generic_0)->pSurface);
 
