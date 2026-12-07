@@ -73,6 +73,9 @@ private:
 	xr_unordered_set<xr_string> m_hud_warm_requested;
 
 #if defined(USE_DX11)
+	xr_map<xr_string, xr_vector<u8>> m_warm_motion_reads;
+	xr_unordered_set<xr_string> m_warm_motion_attempts;
+	void WarmMotionFiles(const xr_vector<xr_string>& names, size_t& bytes_left);
 	xr_deque<xr_string> m_world_texture_requests;
 	xr_deque<xr_string> m_hud_texture_requests;
 	xr_vector<ref_texture> m_warm_textures;
@@ -118,6 +121,7 @@ public:
 	void QueueHudModelWarmup(LPCSTR name);
 #if defined(USE_DX11)
 	void PumpWarmTextures();
+	bool TakeWarmMotion(LPCSTR path, xr_vector<u8>& bytes);
 #endif
 #endif
 	void Prefetch();
