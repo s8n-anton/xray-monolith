@@ -46,6 +46,14 @@ private:
 	RAW_VISIBLES m_visible_objects;
 	VISIBLES* m_objects;
 	NOT_YET_VISIBLES m_not_yet_visible_objects;
+	using ObjectIndices = xr_unordered_flat_map<u16, u32>;
+	mutable xrSRWLock m_object_indices_lock;
+	mutable ObjectIndices m_visible_indices;
+	mutable ObjectIndices m_pending_indices;
+
+	VISIBLES::iterator find_visible_by_id(u16 id);
+	VISIBLES::const_iterator find_visible_by_id(u16 id) const;
+	NOT_YET_VISIBLES::iterator find_pending_by_id(u16 id);
 
 private:
 	DELAYED_VISIBLE_OBJECTS m_delayed_objects;
