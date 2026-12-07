@@ -269,48 +269,77 @@ void CObjectList::Update(bool bForce)
 		}
 	}
 
-	// Destroy
-	if (!destroy_queue.empty())
+	// Explicit teardown callers drain the whole queue.
+	constexpr size_t per_frame = 4;
+	ProcessDestroyQueue(g_pGameLevel && g_pGameLevel->bReady ? per_frame : size_t(-1));
+}
+
+void CObjectList::FlushDestroyQueues()
+{
+	while (!m_processing_destroy_queue && !destroy_queue.empty())
+		ProcessDestroyQueue(size_t(-1));
+}
+
+void CObjectList::ProcessDestroyQueue(size_t limit)
+{
+	if (destroy_queue.empty() || m_processing_destroy_queue)
+		return;
+
+	PROF_EVENT("CObjectList::Update/destroy_queue");
+	m_processing_destroy_queue = true;
+	const size_t count = std::min<size_t>(destroy_queue.size(), limit);
+	const auto first = destroy_queue.end() - count;
+	// Callbacks may append new work, so process a stable snapshot in Standard's original order.
+	constexpr size_t inline_limit = 32;
+	CObject* inline_batch[inline_limit];
+	Objects full_batch;
+	CObject** batch = inline_batch;
+	if (count <= inline_limit)
+		std::copy(first, destroy_queue.end(), inline_batch);
+	else
 	{
-		// Info
-		for (Objects::iterator oit = objects_active.begin(); oit != objects_active.end(); oit++)
-			for (int it = destroy_queue.size() - 1; it >= 0; it--)
-			{
-				(*oit)->net_Relcase(destroy_queue[it]);
-			}
-		for (Objects::iterator oit = objects_sleeping.begin(); oit != objects_sleeping.end(); oit++)
-			for (int it = destroy_queue.size() - 1; it >= 0; it--) (*oit)->net_Relcase(destroy_queue[it]);
-
-		for (int it = destroy_queue.size() - 1; it >= 0; it--) Sound->object_relcase(destroy_queue[it]);
-
-		RELCASE_CALLBACK_VEC::iterator It = m_relcase_callbacks.begin();
-		RELCASE_CALLBACK_VEC::iterator Ite = m_relcase_callbacks.end();
-		for (; It != Ite; ++It)
+		full_batch.assign(first, destroy_queue.end());
+		batch = full_batch.data();
+	}
+	destroy_queue.erase(first, destroy_queue.end());
+	// Info
+	for (Objects::iterator oit = objects_active.begin(); oit != objects_active.end(); oit++)
+		for (int it = count - 1; it >= 0; it--)
 		{
-			VERIFY(*(*It).m_ID == (It - m_relcase_callbacks.begin()));
-			Objects::iterator dIt = destroy_queue.begin();
-			Objects::iterator dIte = destroy_queue.end();
-			for (; dIt != dIte; ++dIt)
-			{
-				(*It).m_Callback(*dIt);
-				g_hud->net_Relcase(*dIt);
-			}
+			(*oit)->net_Relcase(batch[it]);
 		}
+	for (Objects::iterator oit = objects_sleeping.begin(); oit != objects_sleeping.end(); oit++)
+		for (int it = count - 1; it >= 0; it--) (*oit)->net_Relcase(batch[it]);
 
-		// Destroy
-		for (int it = destroy_queue.size() - 1; it >= 0; it--)
+	for (int it = count - 1; it >= 0; it--) if (Sound) Sound->object_relcase(batch[it]);
+
+	RELCASE_CALLBACK_VEC::iterator It = m_relcase_callbacks.begin();
+	RELCASE_CALLBACK_VEC::iterator Ite = m_relcase_callbacks.end();
+	for (; It != Ite; ++It)
+	{
+		VERIFY(*(*It).m_ID == (It - m_relcase_callbacks.begin()));
+		auto* dIt = batch;
+		auto* dIte = batch + count;
+		for (; dIt != dIte; ++dIt)
 		{
-			CObject* O = destroy_queue[it];
-			// Msg ("Object [%x]", O);
+			(*It).m_Callback(*dIt);
+			if (g_hud) g_hud->net_Relcase(*dIt);
+		}
+	}
+
+	// Destroy
+	for (int it = count - 1; it >= 0; it--)
+	{
+		CObject* O = batch[it];
+		// Msg ("Object [%x]", O);
 #ifdef DEBUG
             if (debug_destroy)
                 Msg("Destroying object[%x][%x] [%d][%s] frame[%d]", fast_dynamic_cast<void*>(O), O, O->ID(), *O->cName(), Device.dwFrame);
 #endif // DEBUG
-			O->net_Destroy();
-			Destroy(O);
-		}
-		destroy_queue.clear();
+		O->net_Destroy();
+		Destroy(O);
 	}
+	m_processing_destroy_queue = false;
 }
 
 void CObjectList::net_Register(CObject* O)
@@ -425,6 +454,7 @@ void CObjectList::Load()
 
 void CObjectList::Unload()
 {
+	FlushDestroyQueues();
 	if (objects_sleeping.size() || objects_active.size())
 		Msg("! objects-leaked: %d", objects_sleeping.size() + objects_active.size());
 
@@ -455,6 +485,7 @@ void CObjectList::Unload()
 		O->net_Destroy();
 		Destroy(O);
 	}
+	destroy_queue.clear();
 }
 
 CObject* CObjectList::Create(LPCSTR name)

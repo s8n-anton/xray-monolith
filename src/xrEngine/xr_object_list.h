@@ -17,6 +17,8 @@ private:
 
 private:
 	Objects destroy_queue;
+	bool m_processing_destroy_queue = false;
+	void ProcessDestroyQueue(size_t limit);
 	Objects objects_active;
 	Objects objects_sleeping;
 	Objects m_crows[2];
@@ -60,6 +62,7 @@ public:
 
 	void SingleUpdate(CObject* O);
 	void Update(bool bForce);
+	void FlushDestroyQueues();
 
 	void net_Register(CObject* O);
 	void net_Unregister(CObject* O);

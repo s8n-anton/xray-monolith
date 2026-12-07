@@ -58,10 +58,12 @@ struct prefetch_event
     NET_Packet p;  
 	models_set models;
     u16 id;
+    u16 parent_id;
     bool hasAlifeObject;
+    u64 serial;
 };
 using prefetch_event_queue = xr_vector<prefetch_event>;
-using spawn_events_data_map = xr_unordered_flat_map<u16, prefetch_event>;
+using ready_spawn_queue = xr_deque<prefetch_event>;
 
 class CLevel :
 	public IGame_Level,
@@ -256,24 +258,21 @@ public:
 //AVO: used by SPAWN_ANTIFREEZE (by alpet)
 #ifdef SPAWN_ANTIFREEZE
 public:
-	NET_Queue_Event* spawn_events = nullptr;
-    spawn_events_data_map* spawn_events_data = nullptr;
+	ready_spawn_queue spawn_events;
+	ready_spawn_queue owned_spawn_events;
+	xr_unordered_flat_map<u16, u64> pending_spawn_ids;
+	u64 next_spawn_serial = 0;
 	prefetch_event_queue* prefetch_events = nullptr;
 	models_set* prefetched_models = nullptr;
 	xrSRWLock prefetch_lock;
-    bool PostponedSpawn(u16 id);
 	void ProcessSpawnEvents();
+	bool CommitPreparedSpawn(prefetch_event& event);
 	static void ProcessPrefetchEvents(void* args);
-	void SortSpawnEventsQueue();
 private:
 	HANDLE prefetch_thread = nullptr;
 	HANDLE prefetch_thread_signal = nullptr;
 	HANDLE prefetch_stop_signal = nullptr;
 	void StopPrefetchThread();
-	int GetSpawnEventPriority(const NET_Event& e) const;
-	bool PostponedSpawnFind(u16 id, const NET_Event& E) const;
-	bool PostponedSpawnFind(u16 id, NET_Packet& P) const;
-	bool SpawnEventCompare(const NET_Event& a, const NET_Event& b) const;
 #endif	
 
 public:
