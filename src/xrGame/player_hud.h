@@ -324,7 +324,7 @@ struct attachable_hud_item
 	void load(const shared_str& sect_name);
 	void update(bool bForce);
 	void setup_firedeps(firedeps& fd);
-	void render();
+	void render(Fmatrix* presentation = nullptr);
 	void render_item_ui();
 	bool render_item_ui_query();
 	bool need_renderable();
@@ -382,6 +382,9 @@ public:
 	u32 script_anim_play(u8 hand, LPCSTR itm_name, LPCSTR anm_name, bool bMixIn = true, float speed = 1.f);
 	const shared_str& section_name() const { return m_sect_name; }
 	void OnFrame();
+	bool HasRenderableHands();
+	Fmatrix& HudRenderRoot(u16 hand);
+	Fmatrix& HudRenderItem(u16 slot);
 	void net_Relcase(CObject* obj);
 
 	u8 script_anim_part;
@@ -429,6 +432,10 @@ public:
 
 	Fmatrix m_transform;
 	Fmatrix m_transform_2;
+	Fmatrix m_bodycam_render_roots[2];
+	Fmatrix m_bodycam_render_items[3];
+	u32 m_bodycam_render_frame = u32(-2);
+	void PrepareBodycamRenderPose();
 
 	Fmatrix m_attach_offset;
 	Fmatrix m_attach_offset_2;

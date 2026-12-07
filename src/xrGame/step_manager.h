@@ -7,7 +7,7 @@ struct SGameMtlPair;
 
 class CStepManager
 {
-	u8 m_legs_count;
+	u8 m_legs_count = 0;
 
 	STEPS_MAP m_steps_map;
 	SStepInfo m_step_info;
@@ -15,7 +15,7 @@ class CStepManager
 	CEntityAlive* m_object;
 
 	u16 m_foot_bones[MAX_LEGS_COUNT];
-	CBlend* m_blend;
+	CBlend* m_blend = nullptr;
 
 	struct material_sound
 	{
@@ -43,6 +43,8 @@ public:
 	void on_animation_start(MotionID motion_id, CBlend* blend);
 	// call on updateCL
 	void update(bool b_hud_view);
+
+	bool get_stride_phase(float& phase, float& seconds);
 
 	// process event
 	virtual void event_on_step()

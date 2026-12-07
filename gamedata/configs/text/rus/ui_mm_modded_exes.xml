@@ -1451,45 +1451,90 @@
 		<text>Включает инерцию и наклон камеры от бедра. Чтобы включить Free Aim при прицеливании, настройте его мёртвые зоны.</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_sway">
-		<text>Покачивание камеры Bodycam</text>
+		<text>Наклон камеры при повороте и стрейфе</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_sway_desc">
 		<text>Сила наклона камеры Bodycam Classic при поворотах и движении вбок. 0 отключает наклон, 1 оставляет полную силу.</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_weapon_only">
-		<text>Включить Free Aim только для оружия</text>
+		<text>Только для оружия</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_weapon_only_desc">
 		<text>Free Aim работает, пока в руках оружие. Покачивание камеры доступно с биноклем, болтом, детектором и пустыми руками.</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_aim_sensitivity">
-		<text>Чувствительность оружия Bodycam</text>
+		<text>Чувствительность в мёртвой зоне</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_aim_sensitivity_desc">
 		<text>Чувствительность мыши при движении оружия внутри мёртвой зоны от бедра и при прицеливании. Значение 1 соответствует обычной чувствительности.</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_deadzone">
-		<text>Мертвая зона Free Aim</text>
+		<text>Мёртвая зона от бедра</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_deadzone_desc">
 		<text>На сколько градусов оружие может повернуться от бедра, прежде чем камера начнёт следовать за ним. Ограничена максимальным отставанием камеры.</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_max_lag">
-		<text>Максимальное отставание камеры Free Aim</text>
+		<text>Максимальное отставание камеры</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_max_lag_desc">
 		<text>Предельный угол между направлением оружия и камеры при повороте от бедра. При 0° камера сразу следует за оружием.</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_ads_yaw">
-		<text>Мертвая зона Free Aim в прицеле по горизонтали</text>
+		<text>Мёртвая зона в прицеле по горизонтали</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_ads_yaw_desc">
 		<text>На сколько градусов можно повернуть оружие влево или вправо, прежде чем камера последует за ним. Требует Bodycam Classic и работает с PiP. При 0° камера сразу следует за оружием по горизонтали.</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_ads_pitch">
-		<text>Мертвая зона Free Aim в прицеле по вертикали</text>
+		<text>Мёртвая зона в прицеле по вертикали</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_ads_pitch_desc">
 		<text>На сколько градусов можно повернуть оружие вверх или вниз, прежде чем камера последует за ним. Требует Bodycam Classic и работает с PiP. При 0° камера сразу следует за оружием по вертикали.</text>
+	</string>
+	<string id="ui_mm_bodycam_free_aim_modded_exes">
+		<text>Свободное прицеливание</text>
+	</string>
+	<string id="ui_mm_bodycam_camera_motion_modded_exes">
+		<text>Движение камеры</text>
+	</string>
+	<string id="ui_mm_bodycam_sprint_motion_modded_exes">
+		<text>Оружие при спринте</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_footstep">
+		<text>Камера шага</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_footstep_desc">
+		<text>Смещает камеру в такт шагам. Требуется Bodycam Classic.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_footstep_strength">
+		<text>Амплитуда камеры шага</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_footstep_strength_desc">
+		<text>Меняет амплитуду камеры на шаге и при беге. 0 убирает эти смещения.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_footstep_ads">
+		<text>Амплитуда шага при прицеливании</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_footstep_ads_desc">
+		<text>Доля амплитуды камеры шага, которая сохраняется при полном прицеливании.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_sprint">
+		<text>Переход оружия в спринт</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_sprint_desc">
+		<text>Плавно опускает оружие при начале спринта и добавляет движение в такт первому шагу. Требуется Bodycam Classic.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_sprint_lower">
+		<text>Опускание оружия при спринте</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_sprint_lower_desc">
+		<text>Доля опущенной позы оружия во время спринта. Настройка влияет на HUD-позу.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_sprint_bob">
+		<text>Покачивание оружия при начале спринта</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_sprint_bob_desc">
+		<text>Амплитуда движения оружия в такт шагам в начале спринта.</text>
 	</string>
 </string_table>

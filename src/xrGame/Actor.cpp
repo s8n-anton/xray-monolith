@@ -1288,9 +1288,14 @@ void CActor::UpdateCL()
 	}
 	Fmatrix trans;
 	Cameras().hud_camera_Matrix(trans);
+	trans.c.add(m_bodycam_footstep_offset);
 
 	if (IsFocused())
+	{
+		UpdateBodycamSprint(Device.fTimeDelta);
 		g_player_hud->update(trans);
+		m_first_person_snapshot.hudUpdatedFrame = Device.dwFrame;
+	}
 
 	if (psActorFlags.test(AF_MULTI_ITEM_PICKUP))
 		m_bPickupMode = false;

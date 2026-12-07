@@ -1,6 +1,4 @@
 --- Bodycam options tree
-
--- Import smart constructors
 options_builder.import_into(this)
 
 local function has_command(name)
@@ -16,25 +14,45 @@ local controls = page {
 	{ id = "bodycam" },
 	list_bool { id = "g_bodycam_classic" },
 }
-if has_command("g_bodycam_classic_sway") then
-	table.insert(controls.gr, track { id = "g_bodycam_classic_sway", def = 1, step = 0.05 })
+
+local function add_section(id, settings)
+	local first = true
+	for _, setting in ipairs(settings) do
+		local name, default, step = unpack(setting)
+		if has_command(name) then
+			if first then
+				table.insert(controls.gr, { id = id, type = "title", text = "ui_mm_" .. id .. "_modded_exes" })
+				first = false
+			end
+			local item
+			if step then
+				item = track { id = name, def = default, min = setting[4], max = setting[5], step = step }
+			else
+				item = list_bool { id = name }
+			end
+			table.insert(controls.gr, item)
+		end
+	end
 end
-if has_command("g_bodycam_classic_weapon_only") then
-	table.insert(controls.gr, list_bool { id = "g_bodycam_classic_weapon_only" })
-end
-if has_command("g_bodycam_classic_aim_sensitivity") then
-	table.insert(controls.gr, track { id = "g_bodycam_classic_aim_sensitivity", def = 1, step = 0.05 })
-end
-if has_command("g_bodycam_classic_max_lag") then
-	table.insert(controls.gr, track { id = "g_bodycam_classic_max_lag", def = 12, step = 0.5 })
-end
-if has_command("g_bodycam_classic_deadzone") then
-	table.insert(controls.gr, track { id = "g_bodycam_classic_deadzone", def = 0, step = 0.5 })
-end
-if has_command("g_bodycam_classic_ads_yaw") then
-	table.insert(controls.gr, track { id = "g_bodycam_classic_ads_yaw", def = 0, step = 0.25 })
-end
-if has_command("g_bodycam_classic_ads_pitch") then
-	table.insert(controls.gr, track { id = "g_bodycam_classic_ads_pitch", def = 0, step = 0.25 })
-end
+
+add_section("bodycam_free_aim", {
+	{"g_bodycam_classic_weapon_only"},
+	{"g_bodycam_classic_aim_sensitivity", 1, 0.05},
+	{"g_bodycam_classic_max_lag", 12, 0.5},
+	{"g_bodycam_classic_deadzone", 0, 0.5},
+	{"g_bodycam_classic_ads_yaw", 0, 0.25},
+	{"g_bodycam_classic_ads_pitch", 0, 0.25},
+})
+add_section("bodycam_camera_motion", {
+	{"g_bodycam_classic_sway", 1, 0.05},
+	{"g_bodycam_classic_footstep"},
+	{"g_bodycam_classic_footstep_strength", 0.65, 0.05, 0, 1},
+	{"g_bodycam_classic_footstep_ads", 0.35, 0.05, 0, 1},
+})
+add_section("bodycam_sprint_motion", {
+	{"g_bodycam_classic_sprint"},
+	{"g_bodycam_classic_sprint_lower", 1, 0.05, 0, 1},
+	{"g_bodycam_classic_sprint_bob", 0.65, 0.05, 0, 1},
+})
+
 PAGE = controls

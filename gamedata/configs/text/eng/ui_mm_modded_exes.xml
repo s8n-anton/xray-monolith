@@ -1496,4 +1496,49 @@
 	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_ads_pitch_desc">
 		<text>How far the weapon can turn vertically before the camera follows while aiming, in degrees. Requires Bodycam Classic and works with PiP. Set to 0 to disable vertical free aim.</text>
 	</string>
+	<string id="ui_mm_bodycam_free_aim_modded_exes">
+		<text>Free Aim</text>
+	</string>
+	<string id="ui_mm_bodycam_camera_motion_modded_exes">
+		<text>Camera motion</text>
+	</string>
+	<string id="ui_mm_bodycam_sprint_motion_modded_exes">
+		<text>Weapon motion in sprint</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_footstep">
+		<text>Footstep camera</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_footstep_desc">
+		<text>Moves the camera in time with footsteps. Requires Bodycam Classic.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_footstep_strength">
+		<text>Footstep camera strength</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_footstep_strength_desc">
+		<text>Scales the camera movement from steps and sprint. 0 disables this movement.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_footstep_ads">
+		<text>Footstep strength while aiming</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_footstep_ads_desc">
+		<text>Fraction of the footstep camera movement retained at full aim.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_sprint">
+		<text>Sprint weapon transition</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_sprint_desc">
+		<text>Gradually lowers the weapon when sprinting and blends step motion into the entry. Requires Bodycam Classic.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_sprint_lower">
+		<text>Sprint weapon lowering</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_sprint_lower_desc">
+		<text>Amount of the lowered HUD pose during sprint. This is a visual setting.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_sprint_bob">
+		<text>Sprint entry weapon bob</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_bodycam_g_bodycam_classic_sprint_bob_desc">
+		<text>Strength of step-synchronized weapon movement on sprint entry.</text>
+	</string>
 </string_table>

@@ -326,9 +326,10 @@ bool attachable_hud_item::need_renderable()
 	return m_parent_hud_item->need_renderable();
 }
 
-void attachable_hud_item::render()
+void attachable_hud_item::render(Fmatrix* presentation)
 {
-	::Render->set_Transform(&m_item_transform);
+	auto* transform = presentation ? presentation : &m_item_transform;
+	::Render->set_Transform(transform);
 	::Render->add_Visual(m_model->dcast_RenderVisual());
 
 	m_parent_hud_item->render_hud_mode();
@@ -338,7 +339,7 @@ void attachable_hud_item::render()
 		for (auto& pair : *m_parent_hud_item->object().GetAttachments())
 		{
 			if (pair.second->GetType() == eSA_HUD)
-				pair.second->Render(m_model, &m_item_transform);
+				pair.second->Render(m_model, transform);
 		}
 	}
 }
@@ -954,26 +955,43 @@ void player_hud::render_item_ui()
 	}
 }
 
-void player_hud::render_hud()
+bool player_hud::HasRenderableHands()
 {
 	bool b_r0 = ((m_attached_items[0] && m_attached_items[0]->need_renderable()) || script_anim_part == 0 || script_anim_part == 2);
 	bool b_r1 = ((m_attached_items[1] && m_attached_items[1]->need_renderable()) || script_anim_part == 1 || script_anim_part == 2);
 
-	if (!b_r0 && !b_r1) return;
+	return b_r0 || b_r1;
+}
 
-	::Render->set_Transform(&m_transform);
+Fmatrix& player_hud::HudRenderRoot(u16 hand)
+{
+	if (m_bodycam_render_frame == Device.dwFrame)
+		return m_bodycam_render_roots[hand];
+	return hand == 0 ? m_transform : m_transform_2;
+}
+
+Fmatrix& player_hud::HudRenderItem(u16 slot)
+{
+	return m_bodycam_render_frame == Device.dwFrame ? m_bodycam_render_items[slot] : m_attached_items[slot]->m_item_transform;
+}
+
+void player_hud::render_hud()
+{
+	if (!HasRenderableHands()) return;
+
+	::Render->set_Transform(&HudRenderRoot(0));
 	::Render->add_Visual(m_model->dcast_RenderVisual());
-	::Render->set_Transform(&m_transform_2);
+	::Render->set_Transform(&HudRenderRoot(1));
 	::Render->add_Visual(m_model_2->dcast_RenderVisual());
 
 	if (m_attached_items[0])
-		m_attached_items[0]->render();
+		m_attached_items[0]->render(&HudRenderItem(0));
 
 	if (m_attached_items[1])
-		m_attached_items[1]->render();
+		m_attached_items[1]->render(&HudRenderItem(1));
 
 	if (m_attached_items[SCOPE_ATTACH_IDX])
-		m_attached_items[SCOPE_ATTACH_IDX]->render();
+		m_attached_items[SCOPE_ATTACH_IDX]->render(&HudRenderItem(SCOPE_ATTACH_IDX));
 
 	if (script_anim_item_model)
 	{
@@ -991,11 +1009,11 @@ void player_hud::render_hud()
 			{
 				// Left arm
 				if (att->GetParentBone() < 21)
-					att->Render(m_model_2->dcast_PKinematics(), &m_transform_2);
+					att->Render(m_model_2->dcast_PKinematics(), &HudRenderRoot(1));
 
 				// Right arm
 				else
-					att->Render(m_model->dcast_PKinematics(), &m_transform);
+					att->Render(m_model->dcast_PKinematics(), &HudRenderRoot(0));
 			}
 		}
 	}
@@ -2083,7 +2101,46 @@ void player_hud::OnFrame()
 			m_attached_items[SCOPE_ATTACH_IDX]->m_item_transform.mulB_43(nearwall_0);
 		}
 	}
+	PrepareBodycamRenderPose();
 }
+
+void player_hud::PrepareBodycamRenderPose()
+{
+	m_bodycam_render_frame = Device.dwFrame - 1;
+	auto* actor = Actor();
+	const auto* item = m_attached_items[0];
+	if (!actor || !item || !item->m_parent_hud_item || m_adjust_mode)
+		return;
+	const auto& offsets = item->m_measures.m_hands_offset;
+	Fvector position, rotation;
+	if (offsets[0][4].square_magnitude() < EPS_S && offsets[1][4].square_magnitude() < EPS_S)
+	{
+		position.set(0.f, -0.035f, 0.f);
+		rotation.set(deg2rad(12.f), 0.f, 0.f);
+	}
+	else
+	{
+		position.sub(offsets[0][4], offsets[0][5]);
+		rotation.sub(offsets[1][4], offsets[1][5]);
+	}
+	if (!actor->GetBodycamSprintOffset(item->m_parent_hud_item->object().ID(), position, rotation))
+		return;
+
+	Fmatrix basis, inverse, local, delta;
+	actor->Cameras().hud_camera_Matrix(basis);
+	inverse.invert(basis);
+	local.setXYZ(rotation.x, rotation.y, rotation.z);
+	local.c.set(position);
+	delta.mul_43(basis, local);
+	delta.mulB_43(inverse);
+	m_bodycam_render_roots[0].mul_43(delta, m_transform);
+	m_bodycam_render_roots[1].mul_43(delta, m_transform_2);
+	for (u16 slot = 0; slot < 3; ++slot)
+		if (const auto* itemInSlot = m_attached_items[slot])
+			m_bodycam_render_items[slot].mul_43(delta, itemInSlot->m_item_transform);
+	m_bodycam_render_frame = Device.dwFrame;
+}
+
 
 void player_hud::net_Relcase(CObject* obj)
 {

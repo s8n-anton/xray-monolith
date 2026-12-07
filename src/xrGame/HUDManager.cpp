@@ -138,6 +138,8 @@ void CHUDManager::OnFrame()
 
 	PP.CameraPick();
 	g_player_hud->OnFrame();
+	if (auto* actor = Actor(); actor && actor->IsFocused())
+		actor->CaptureFirstPersonHud();
 	DoPick(PP);
 }
 
