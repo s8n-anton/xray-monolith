@@ -7,6 +7,9 @@
 #include	"AnimationKeyCalculate.h"
 #include	"SkeletonX.h"
 #include	"../../xrEngine/fmesh.h"
+#if defined(USE_DX11) && !defined(_EDITOR)
+#include "ModelPool.h"
+#endif
 #ifdef DEBUG
 #include	"../../xrcore/dump_string.h"
 #endif
@@ -792,9 +795,21 @@ void CKinematicsAnimated::Load(const char* N, IReader* data, u32 dwFlags)
 		bool create_res = true;
 		if (!g_pMotionsContainer->has(_path)) //optimize fs operations
 		{
-			IReader* MS = FS.r_open(fn);
-			create_res = m_Motions.back().motions.create(_path, MS, bones);
-			FS.r_close(MS);
+#if defined(USE_DX11) && !defined(_EDITOR)
+			xr_vector<u8> warm_bytes;
+			if (RImplementation.Models && RImplementation.Models->TakeWarmMotion(fn, warm_bytes))
+			{
+				PROF_EVENT("ModelWarmup.MotionHit");
+				IReader motion(warm_bytes.data(), int(warm_bytes.size()));
+				create_res = m_Motions.back().motions.create(_path, &motion, bones);
+			}
+			else
+#endif
+			{
+				IReader* MS = FS.r_open(fn);
+				create_res = m_Motions.back().motions.create(_path, MS, bones);
+				FS.r_close(MS);
+			}
 		}
 		if (create_res)
 			m_Motions.back().motions.create(_path, NULL, bones);

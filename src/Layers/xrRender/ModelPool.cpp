@@ -54,10 +54,51 @@ constexpr size_t warm_texture_mib = 1024 * 1024;
 constexpr size_t world_texture_queue_limit = 384;
 constexpr size_t hud_texture_queue_limit = 96;
 
-// OGF chunks are length-prefixed. Inspect only texture names and embedded children.
-void collect_model_textures(const u8* data, size_t size, xr_vector<xr_string>& textures, unsigned depth = 0)
+constexpr size_t motion_warm_bytes = 32 * 1024 * 1024;
+constexpr size_t motion_warm_attempts = 128;
+constexpr size_t dependencies_per_model = 24;
+
+void collect_motion_names(u32 type, const u8* data, size_t size, xr_vector<xr_string>& motions)
 {
-	while (size >= 8 && textures.size() < 24)
+	u32 entries = 1;
+	if (type == OGF_S_MOTION_REFS2)
+	{
+		if (size < sizeof(entries))
+			return;
+		memcpy(&entries, data, sizeof(entries));
+		data += sizeof(entries);
+		size -= sizeof(entries);
+	}
+	const char* start = reinterpret_cast<const char*>(data);
+	const char* const limit = start + size;
+	for (u32 i = 0; i < entries && start < limit && motions.size() < dependencies_per_model; ++i)
+	{
+		const auto* end = static_cast<const char*>(memchr(start, 0, limit - start));
+		if (!end)
+			return;
+
+		while (start < end && motions.size() < dependencies_per_model)
+		{
+			const char* const next = type == OGF_S_MOTION_REFS ? std::find(start, end, ',') : end;
+			const char* last = next;
+			while (start < last && (*start == ' ' || *start == '\t'))
+				++start;
+			while (start < last && (last[-1] == ' ' || last[-1] == '\t'))
+				--last;
+			xr_string name(start, size_t(last - start));
+			if (is_model_manifest_entry(name) && name.find_first_of("*?") == xr_string::npos)
+				motions.push_back(std::move(name));
+			start = next == end ? end : next + 1;
+		}
+		start = end + 1;
+	}
+}
+
+// Inspect only dependency names and embedded children in length-prefixed OGF chunks.
+void collect_model_dependencies(const u8* data, size_t size, xr_vector<xr_string>& textures,
+	xr_vector<xr_string>& motions, unsigned depth = 0)
+{
+	while (size >= 8 && (textures.size() < dependencies_per_model || motions.size() < dependencies_per_model))
 	{
 		u32 type, length;
 		memcpy(&type, data, sizeof(type));
@@ -67,7 +108,7 @@ void collect_model_textures(const u8* data, size_t size, xr_vector<xr_string>& t
 		if (length > size)
 			return;
 
-		if (type == OGF_TEXTURE && length)
+		if (type == OGF_TEXTURE && length && textures.size() < dependencies_per_model)
 		{
 			const char* name = reinterpret_cast<const char*>(data);
 			const auto* end = static_cast<const char*>(memchr(name, 0, length));
@@ -78,9 +119,12 @@ void collect_model_textures(const u8* data, size_t size, xr_vector<xr_string>& t
 					textures.push_back(std::move(texture));
 			}
 		}
+		else if ((type == OGF_S_MOTION_REFS || type == OGF_S_MOTION_REFS2) &&
+			motions.size() < dependencies_per_model)
+			collect_motion_names(type, data, length, motions);
 		else if (type == OGF_CHILDREN && depth < 8)
 		{
-			for (size_t offset = 0; offset + 8 <= length && textures.size() < 24;)
+			for (size_t offset = 0; offset + 8 <= length && (textures.size() < dependencies_per_model || motions.size() < dependencies_per_model);)
 			{
 				u32 child_type, child_length;
 				memcpy(&child_type, data + offset, sizeof(child_type));
@@ -89,7 +133,7 @@ void collect_model_textures(const u8* data, size_t size, xr_vector<xr_string>& t
 				if (child_length > length - offset)
 					break;
 				if (!(child_type & CFS_CompressMark))
-					collect_model_textures(data + offset, child_length, textures, depth + 1);
+					collect_model_dependencies(data + offset, child_length, textures, motions, depth + 1);
 				offset += child_length;
 			}
 		}
@@ -210,6 +254,8 @@ void CModelPool::EndLevelModelWarmup()
 	m_hud_warm_requests.clear();
 	m_hud_warm_requested.clear();
 #if defined(USE_DX11)
+	m_warm_motion_reads.clear();
+	m_warm_motion_attempts.clear();
 	m_world_texture_requests.clear();
 	m_hud_texture_requests.clear();
 #endif
@@ -248,6 +294,9 @@ void CModelPool::WarmModelFiles(void* context)
 	size_t world_warmed = 0;
 	size_t hud_warmed = 0;
 	size_t world_index = 0;
+#if defined(USE_DX11)
+	size_t motion_bytes_left = motion_warm_bytes;
+#endif
 	while (!models.m_stop_warming.load(std::memory_order_relaxed))
 	{
 		xr_string name;
@@ -304,20 +353,26 @@ void CModelPool::WarmModelFiles(void* context)
 
 #if defined(USE_DX11)
 		xr_vector<xr_string> textures;
-		collect_model_textures(bytes.data(), bytes.size(), textures);
+		xr_vector<xr_string> motions;
+		collect_model_dependencies(bytes.data(), bytes.size(), textures, motions);
 #endif
-		xrSRWLockGuard lock(models.m_warm_lock);
-		if (models.m_warm_seen.find(name) == models.m_warm_seen.end())
-			reads.emplace(resolved, std::move(bytes));
-#if defined(USE_DX11)
-		auto& requests = hud ? models.m_hud_texture_requests : models.m_world_texture_requests;
-		const size_t limit = hud ? hud_texture_queue_limit : world_texture_queue_limit;
-		for (auto& texture : textures)
 		{
-			if (requests.size() >= limit)
-				break;
-			requests.push_back(std::move(texture));
+			xrSRWLockGuard lock(models.m_warm_lock);
+			if (models.m_warm_seen.find(name) == models.m_warm_seen.end())
+				reads.emplace(resolved, std::move(bytes));
+#if defined(USE_DX11)
+			auto& requests = hud ? models.m_hud_texture_requests : models.m_world_texture_requests;
+			const size_t limit = hud ? hud_texture_queue_limit : world_texture_queue_limit;
+			for (auto& texture : textures)
+			{
+				if (requests.size() >= limit)
+					break;
+				requests.push_back(std::move(texture));
+			}
+#endif
 		}
+#if defined(USE_DX11)
+		models.WarmMotionFiles(motions, motion_bytes_left);
 #endif
 	}
 	if (world_warmed || hud_warmed)
@@ -325,6 +380,54 @@ void CModelPool::WarmModelFiles(void* context)
 }
 
 #if defined(USE_DX11)
+void CModelPool::WarmMotionFiles(const xr_vector<xr_string>& names, size_t& bytes_left)
+{
+	PROF_EVENT("ModelWarmup.ReadMotions");
+	for (const auto& name : names)
+	{
+		if (!bytes_left || m_stop_warming.load(std::memory_order_relaxed) ||
+			m_warm_motion_attempts.size() >= motion_warm_attempts)
+			break;
+
+		string_path resolved;
+		if (!FS.exist(resolved, "$game_meshes$", name.c_str(), ".omf") ||
+			!m_warm_motion_attempts.emplace(resolved).second)
+			continue;
+
+		const int size = FS.file_length(resolved);
+		if (size <= 0 || size_t(size) > bytes_left)
+			continue;
+		IReader* source = FS.r_open(resolved);
+		if (!source)
+			continue;
+		if (source->length() != size)
+		{
+			FS.r_close(source);
+			continue;
+		}
+
+		xr_vector<u8> bytes(size);
+		source->r(bytes.data(), size);
+		FS.r_close(source);
+		bytes_left -= size_t(size);
+
+		xrSRWLockGuard lock(m_warm_lock);
+		m_warm_motion_reads.emplace(resolved, std::move(bytes));
+	}
+}
+
+bool CModelPool::TakeWarmMotion(LPCSTR path, xr_vector<u8>& bytes)
+{
+	xrSRWLockGuard lock(m_warm_lock);
+	const auto found = m_warm_motion_reads.find(path);
+	if (found == m_warm_motion_reads.end())
+		return false;
+
+	bytes = std::move(found->second);
+	m_warm_motion_reads.erase(found);
+	return true;
+}
+
 void CModelPool::PumpTextureQueue(xr_deque<xr_string>& requests, u64& used, u64 budget)
 {
 	// Submit a small batch to the existing texture worker pool.
