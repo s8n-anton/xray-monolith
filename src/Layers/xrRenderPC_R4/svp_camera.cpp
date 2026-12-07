@@ -1321,6 +1321,7 @@ void CRender::deriveScopeLens()
 			p->svp_sight_frame = Device.dwFrame;
 			p->svp_sight_weapon = p->svp_weapon_id;
 			p->svp_sight_revision = p->svp_weapon_revision;
+			p->svp_sight_lens_revision = p->svp_lens_revision;
 			p->svp_sight_session = p->GetSvpAdsSession();
 			p->svp_sight_ok = true;
 		}

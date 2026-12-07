@@ -192,15 +192,20 @@ void CWeapon::UpdateSecondVP()
     static shared_str last_weapon, last_scope;
     static int last_zoom_type = -1;
     static bool last_grenade_mode = false;
-    if (sensor.svp_weapon_id != ID() || last_weapon != weapon || last_scope != scope ||
-        last_zoom_type != m_zoomtype || last_grenade_mode != grenade_mode)
+    const bool lens_setup_changed = sensor.svp_weapon_id != ID() || last_weapon != weapon ||
+        last_scope != scope || last_grenade_mode != grenade_mode;
+    if (lens_setup_changed)
     {
-        ++sensor.svp_weapon_revision;
+        ++sensor.svp_lens_revision;
         sensor.svp_weapon_id = ID();
         last_weapon = weapon;
         last_scope = scope;
-        last_zoom_type = m_zoomtype;
         last_grenade_mode = grenade_mode;
+    }
+    if (lens_setup_changed || last_zoom_type != m_zoomtype)
+    {
+        ++sensor.svp_weapon_revision;
+        last_zoom_type = m_zoomtype;
     }
     auto live_profile = profile;
     extern bool svp_detect_active(SLensDetection&);
@@ -329,11 +334,11 @@ void CWeapon::UpdateSecondVP()
 	}
 }
 
-// pip SVP readiness, true when a fresh captured lens exists, reads the stable sight publish
+// Activation needs recent lens presence. Rendering and zeroing validate the new pose separately.
 bool CWeapon::GetSVPCameraMatrix()
 {
 	auto& vp = Device.m_SecondViewport;
-	return vp.svp_sight_ok && vp.svp_sight_weapon == ID() && vp.svp_sight_revision == vp.svp_weapon_revision &&
+	return vp.svp_sight_ok && vp.svp_sight_weapon == ID() && vp.svp_sight_lens_revision == vp.svp_lens_revision &&
 		vp.svp_lens_r > EPS && Device.dwFrame - vp.svp_sight_frame < 8;
 }
 

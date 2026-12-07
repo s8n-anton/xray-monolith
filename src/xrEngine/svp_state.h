@@ -71,9 +71,11 @@ public:
 	u32 svp_sight_frame = 0;
 	u16 svp_sight_weapon = u16(-1);
 	u32 svp_sight_revision = 0;
+	u32 svp_sight_lens_revision = 0;
 	u32 svp_sight_session = 0;
 	u16 svp_weapon_id = u16(-1);
 	u32 svp_weapon_revision = 0;
+	u32 svp_lens_revision = 0; // Lens presence survives aim-slot changes on the same setup.
 	float svp_lens_r = 0.f; // stable lens radius published with the sight line, logic reads it for activation
 	u32 svp_optic_epoch = 0; // pip optic identity counter, bumps on a lens visual or radius change, subscribers reseed
 	// pip resolved per-optic optics inputs, the bus fills these once at the lens derive so one
