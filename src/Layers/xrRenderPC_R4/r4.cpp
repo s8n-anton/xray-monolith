@@ -583,6 +583,8 @@ void CRender::destroy()
 
 void CRender::reset_begin()
 {
+	if (auto* resources = dxRenderDeviceRender::Instance().Resources)
+		resources->FinishTextureWarmup();
 	shader_warmup_stop();
 	// Update incremental shadowmap-visibility solver
 	// BUG-ID: 10646
@@ -669,6 +671,7 @@ void CRender::OnFrame()
 {
 	PROF_EVENT("CRender::OnFrame()");
 	Models->DeleteQueue();
+	Models->PumpWarmTextures();
 	if (ps_r2_ls_flags.test(R2FLAG_EXP_MT_CALC))
 	{
 		// MT-details (@front)
@@ -756,6 +759,7 @@ IRenderVisual* CRender::model_CreateParticles(LPCSTR name)
 
 void CRender::models_Prefetch() { Models->Prefetch(); }
 void CRender::models_PrefetchOne(LPCSTR name, bool assert) { Models->Prefetch_One(name, assert); }
+void CRender::models_QueueHudWarmup(LPCSTR name) { Models->QueueHudModelWarmup(name); }
 void CRender::models_Clear(BOOL b_complete) { Models->ClearPool(b_complete); }
 bool CRender::models_Exists(LPCSTR name) { return Models->Exists(name); }
 

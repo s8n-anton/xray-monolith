@@ -2,6 +2,7 @@
 #include "r4_shader_warmup.h"
 #include "r4.h"
 #include "../xrRender/ResourceManager.h"
+#include "../xrRender/ModelPool.h"
 #include "../xrRender/fbasicvisual.h"
 #include "../../xrEngine/fmesh.h"
 #include "../../xrEngine/xrLevel.h"
@@ -30,6 +31,8 @@ void CRender::level_Load(IReader* fs)
 	pApp->LoadBegin();
 	dxRenderDeviceRender::Instance().Resources->DeferredLoad(TRUE);
 	shader_warmup_start();
+	if (!g_dedicated_server)
+		Models->BeginLevelModelWarmup();
 	IReader* chunk;
 
 	// Shaders
@@ -124,6 +127,8 @@ void CRender::level_Load(IReader* fs)
 void CRender::level_Unload()
 {
 	shader_warmup_stop();
+	if (Models)
+		Models->EndLevelModelWarmup();
     gra_temporal::ResetHistory();
 	if (0 == g_pGameLevel) return;
 	if (!b_loaded) return;

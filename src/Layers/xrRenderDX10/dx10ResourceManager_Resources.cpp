@@ -673,6 +673,68 @@ CTexture* CResourceManager::_CreateTexture(LPCSTR _Name)
 	}
 }
 
+#if defined(USE_DX11)
+namespace
+{
+xr_task_group texture_warmup_tasks;
+}
+
+ref_texture CResourceManager::PrefetchTextureResident(LPCSTR name)
+{
+	if (!Device.b_is_Ready)
+		return {};
+
+	D3D11_FEATURE_DATA_THREADING threading{};
+	if (FAILED(HW.pDevice->CheckFeatureSupport(D3D11_FEATURE_THREADING, &threading, sizeof(threading))) ||
+		!threading.DriverConcurrentCreates)
+		return {};
+
+	string_path normalized;
+	xr_strcpy(normalized, name);
+	fix_texture_name(normalized);
+
+	xrCriticalSectionGuard lock(creationGuard);
+	if (m_textures.find(normalized) != m_textures.end() || !m_texture_warmup_queued.emplace(normalized).second)
+		return {};
+
+	// Standard loads textures synchronously when demanded. Keep the optional
+	// texture private until the worker has finished constructing it.
+	ref_texture texture(xr_new<CTexture>());
+	texture->set_name(normalized);
+	texture_warmup_tasks.run([this, texture]()
+	{
+		texture->Load(false);
+		xrCriticalSectionGuard lock(creationGuard);
+		m_texture_warmup_ready.push_back(texture);
+	});
+	return texture;
+}
+
+void CResourceManager::PublishTextureWarmup()
+{
+	xrCriticalSectionGuard lock(creationGuard);
+	for (const auto& texture : m_texture_warmup_ready)
+	{
+		const auto& name = texture->cName;
+		m_texture_warmup_queued.erase(name);
+		if (texture->dwReference <= 1 || !texture->get_SRView() || m_textures.find(name.c_str()) != m_textures.end())
+			continue;
+
+		texture->dwFlags |= xr_resource_flagged::RF_REGISTERED;
+		m_textures.insert(mk_pair(name.c_str(), texture._get()));
+	}
+	m_texture_warmup_ready.clear();
+}
+
+void CResourceManager::FinishTextureWarmup()
+{
+	texture_warmup_tasks.wait();
+	xrCriticalSectionGuard lock(creationGuard);
+	m_texture_warmup_ready.clear();
+	m_texture_warmup_queued.clear();
+}
+#endif
+
 void CResourceManager::_DeleteTexture(const CTexture* T)
 {
 	// DBG_VerifyTextures	();

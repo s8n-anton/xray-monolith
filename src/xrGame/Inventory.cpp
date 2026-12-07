@@ -27,6 +27,7 @@
 #include "static_cast_checked.hpp"
 #include "player_hud.h"
 #include "PDA.h"
+#include "HudItem.h"
 
 using namespace InventoryUtilities;
 //Alundaio
@@ -381,6 +382,17 @@ bool CInventory::Slot(u16 slot_id, PIItem pIItem, bool bNotActivate, bool strict
 	}
 
 	m_slots[slot_id].m_pIItem = pIItem;
+
+	if (const auto* actor = smart_cast<CActor*>(m_pOwner);
+		actor && actor == g_actor && ::Render)
+	{
+		if (const auto* hud_item = smart_cast<CHudItem*>(pIItem))
+		{
+			const auto& section = hud_item->HudSection();
+			if (section.size() && pSettings->line_exist(section, "item_visual"))
+				::Render->models_QueueHudWarmup(pSettings->r_string(section, "item_visual"));
+		}
+	}
 
 	//удалить из рюкзака или пояса
 	TIItemContainer::iterator it_ruck = std::find(m_ruck.begin(), m_ruck.end(), pIItem);

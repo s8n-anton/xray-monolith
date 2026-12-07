@@ -399,7 +399,11 @@ void CTexture::Preload()
 	m_material = DEV->m_textures_description.GetMaterial(cName);
 }
 
+#if defined(USE_DX11)
+void CTexture::Load(bool staging)
+#else
 void CTexture::Load()
+#endif
 {
 	flags.bLoaded = true;
 	desc_cache = 0;
@@ -584,7 +588,11 @@ void CTexture::Load()
 		// Normal texture
 		u32 mem = 0;
 		//pSurface = ::RImplementation.texture_load	(*cName,mem);
+#if defined(USE_DX11)
+		pSurface = ::RImplementation.texture_load(*cName, mem, staging);
+#else
 		pSurface = ::RImplementation.texture_load(*cName, mem, true);
+#endif
 
 		if (GetUsage() == D3D_USAGE_STAGING)
 		{

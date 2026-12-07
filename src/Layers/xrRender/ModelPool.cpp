@@ -2,9 +2,14 @@
 #pragma hdrstop
 
 #include "ModelPool.h"
+#if defined(USE_DX11) && !defined(_EDITOR)
+#include "dxRenderDeviceRender.h"
+#include "ResourceManager.h"
+#endif
 
 #ifndef _EDITOR
 #include "../../xrEngine/IGame_Persistent.h"
+#include "../../xrEngine/IGame_Level.h"
 #include "../../xrEngine/fmesh.h"
 #include "fhierrarhyvisual.h"
 #include "SkeletonAnimated.h"
@@ -25,6 +30,419 @@
     #include "fhierrarhyvisual.h"
     #include "SkeletonAnimated.h"
 	#include "IGame_Persistent.h"
+#endif
+
+#ifndef _EDITOR
+namespace
+{
+constexpr size_t model_manifest_entries = 256;
+constexpr size_t model_manifest_bytes = model_manifest_entries * sizeof(string_path);
+constexpr size_t model_warm_bytes = 32 * 1024 * 1024;
+constexpr size_t model_warm_files = 64;
+constexpr size_t hud_warm_bytes = 16 * 1024 * 1024;
+constexpr size_t hud_warm_files = 16;
+
+bool is_model_manifest_entry(const xr_string& name)
+{
+	return !name.empty() && name.size() < sizeof(string_path) - 5 &&
+		name.front() != '\\' && name.front() != '/' &&
+		name.find("..") == xr_string::npos && name.find(':') == xr_string::npos &&
+		std::all_of(name.begin(), name.end(), [](unsigned char ch) { return ch >= 32 && ch != 127; });
+}
+#if defined(USE_DX11)
+constexpr size_t warm_texture_mib = 1024 * 1024;
+constexpr size_t world_texture_queue_limit = 384;
+constexpr size_t hud_texture_queue_limit = 96;
+
+// OGF chunks are length-prefixed. Inspect only texture names and embedded children.
+void collect_model_textures(const u8* data, size_t size, xr_vector<xr_string>& textures, unsigned depth = 0)
+{
+	while (size >= 8 && textures.size() < 24)
+	{
+		u32 type, length;
+		memcpy(&type, data, sizeof(type));
+		memcpy(&length, data + 4, sizeof(length));
+		data += 8;
+		size -= 8;
+		if (length > size)
+			return;
+
+		if (type == OGF_TEXTURE && length)
+		{
+			const char* name = reinterpret_cast<const char*>(data);
+			const auto* end = static_cast<const char*>(memchr(name, 0, length));
+			if (end && end - name < sizeof(string_path) - 5)
+			{
+				xr_string texture(name, size_t(end - name));
+				if (is_model_manifest_entry(texture) && texture.find('$') == xr_string::npos && texture != "null")
+					textures.push_back(std::move(texture));
+			}
+		}
+		else if (type == OGF_CHILDREN && depth < 8)
+		{
+			for (size_t offset = 0; offset + 8 <= length && textures.size() < 24;)
+			{
+				u32 child_type, child_length;
+				memcpy(&child_type, data + offset, sizeof(child_type));
+				memcpy(&child_length, data + offset + 4, sizeof(child_length));
+				offset += 8;
+				if (child_length > length - offset)
+					break;
+				if (!(child_type & CFS_CompressMark))
+					collect_model_textures(data + offset, child_length, textures, depth + 1);
+				offset += child_length;
+			}
+		}
+		data += length;
+		size -= length;
+	}
+}
+#endif
+
+}
+
+void CModelPool::BeginLevelModelWarmup()
+{
+	EndLevelModelWarmup();
+	const shared_str level_name = g_pGameLevel->name();
+	if (!level_name.size())
+		return;
+
+	u32 level_key = 2166136261u;
+	for (const char* ch = level_name.c_str(); *ch; ++ch)
+		level_key = (level_key ^ static_cast<u8>(*ch)) * 16777619u;
+
+	string_path filename;
+	xr_sprintf(filename, "cache\\gra_model_warmup_%08x.txt", level_key);
+	FS.update_path(m_warm_manifest, "$app_data_root$", filename);
+	const int manifest_size = FS.file_length(m_warm_manifest);
+	if (manifest_size > 0 && size_t(manifest_size) <= model_manifest_bytes)
+	{
+		if (IReader* manifest = FS.r_open(m_warm_manifest))
+		{
+			const char* start = static_cast<const char*>(manifest->pointer());
+			const char* const end = start + manifest->length();
+			while (start < end && m_warm_candidates.size() < model_manifest_entries)
+			{
+				const auto line_end = std::find(start, end, '\n');
+				xr_string name(start, size_t(line_end - start));
+				if (!name.empty() && name.back() == '\r')
+					name.pop_back();
+				if (is_model_manifest_entry(name))
+					m_warm_candidates.push_back(std::move(name));
+				start = line_end == end ? end : line_end + 1;
+			}
+			FS.r_close(manifest);
+		}
+	}
+
+#if defined(USE_DX11)
+	m_hud_texture_requests.emplace_back("ui\\ui_pda2");
+	m_hud_texture_requests.emplace_back("ui\\ui_pda_battery");
+	m_warm_vram_next_poll = Device.dwTimeGlobal;
+#endif
+	xrSRWLockGuard lock(m_warm_lock);
+	m_warm_event = CreateEvent(nullptr, FALSE, FALSE, nullptr);
+	if (m_warm_event)
+		m_warm_worker = thread_spawn_ex(WarmModelFiles, "GRA Model Warmup", 0, this);
+}
+
+void CModelPool::EndLevelModelWarmup()
+{
+	if (m_warm_worker)
+	{
+		m_stop_warming.store(true, std::memory_order_relaxed);
+		SetEvent(m_warm_event);
+		R_ASSERT(WaitForSingleObject(m_warm_worker, INFINITE) == WAIT_OBJECT_0);
+	}
+	{
+		xrSRWLockGuard lock(m_warm_lock);
+		if (m_warm_worker)
+			CloseHandle(m_warm_worker);
+		if (m_warm_event)
+			CloseHandle(m_warm_event);
+		m_warm_worker = nullptr;
+		m_warm_event = nullptr;
+		m_stop_warming.store(false, std::memory_order_relaxed);
+	}
+#if defined(USE_DX11)
+	if (!m_warm_textures.empty() || m_warm_manifest[0])
+	{
+		if (auto* resources = dxRenderDeviceRender::Instance().Resources)
+			resources->FinishTextureWarmup();
+	}
+	m_warm_textures.clear();
+	m_world_texture_bytes = 0;
+	m_hud_texture_bytes = 0;
+	m_warm_vram_headroom = 0;
+#endif
+
+	xrSRWLockGuard lock(m_warm_lock);
+	if (m_warm_manifest[0] && !m_warm_observed.empty())
+	{
+		const size_t observed_count = m_warm_observed.size();
+		for (const auto& old : m_warm_candidates)
+		{
+			if (m_warm_observed.size() >= model_manifest_entries)
+				break;
+			if (m_warm_seen.insert(old).second)
+				m_warm_observed.push_back(old);
+		}
+
+		string_path temp;
+		xr_sprintf(temp, "%s.tmp", m_warm_manifest);
+		if (IWriter* manifest = FS.w_open_ex(temp))
+		{
+			for (const auto& model : m_warm_observed)
+				manifest->w_string(model.c_str());
+			FS.w_close(manifest);
+			FS.file_rename(temp, m_warm_manifest);
+		}
+		Msg("* GRA model warmup: recorded %zu model loads", observed_count);
+	}
+
+	m_warm_manifest[0] = 0;
+	m_warm_candidates.clear();
+	m_warm_observed.clear();
+	m_warm_seen.clear();
+	m_warm_reads.clear();
+	m_hud_warm_reads.clear();
+	m_hud_warm_requests.clear();
+	m_hud_warm_requested.clear();
+#if defined(USE_DX11)
+	m_world_texture_requests.clear();
+	m_hud_texture_requests.clear();
+#endif
+}
+
+void CModelPool::QueueHudModelWarmup(LPCSTR requested)
+{
+	if (!requested || !*requested)
+		return;
+
+	xr_string name(requested);
+	for (auto& ch : name)
+		ch = ch == '/' ? '\\' : char(tolower(static_cast<unsigned char>(ch)));
+	if (name.size() >= 4 && name.compare(name.size() - 4, 4, ".ogf") == 0)
+		name.resize(name.size() - 4);
+	if (!is_model_manifest_entry(name))
+		return;
+
+	xrSRWLockGuard lock(m_warm_lock);
+	if (m_warm_worker && !m_stop_warming.load(std::memory_order_relaxed) &&
+		m_hud_warm_requested.size() < hud_warm_files &&
+		m_hud_warm_requested.insert(name).second)
+	{
+		m_hud_warm_requests.push_back(std::move(name));
+		SetEvent(m_warm_event);
+	}
+}
+
+void CModelPool::WarmModelFiles(void* context)
+{
+	PROF_THREAD("GRA Model Warmup");
+	SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+	auto& models = *static_cast<CModelPool*>(context);
+	size_t world_bytes_left = model_warm_bytes;
+	size_t hud_bytes_left = hud_warm_bytes;
+	size_t world_warmed = 0;
+	size_t hud_warmed = 0;
+	size_t world_index = 0;
+	while (!models.m_stop_warming.load(std::memory_order_relaxed))
+	{
+		xr_string name;
+		bool hud = false;
+		{
+			xrSRWLockGuard lock(models.m_warm_lock);
+			if (!models.m_hud_warm_requests.empty())
+			{
+				name = std::move(models.m_hud_warm_requests.front());
+				models.m_hud_warm_requests.pop_front();
+				hud = true;
+			}
+			else if (world_index < models.m_warm_candidates.size() && world_warmed < model_warm_files)
+				name = models.m_warm_candidates[world_index++];
+		}
+		if (name.empty())
+		{
+			if (WaitForSingleObject(models.m_warm_event, INFINITE) != WAIT_OBJECT_0)
+				break;
+			continue;
+		}
+
+		auto& bytes_left = hud ? hud_bytes_left : world_bytes_left;
+		auto& reads = hud ? models.m_hud_warm_reads : models.m_warm_reads;
+		string_path filename;
+		xr_sprintf(filename, "%s.ogf", name.c_str());
+		string_path resolved;
+		if (!FS.exist(resolved, "$game_meshes$", filename))
+			continue;
+
+		const int file_size = FS.file_length(resolved);
+		if (file_size <= 0 || size_t(file_size) > bytes_left)
+			continue;
+
+		{
+			xrSRWLockGuard lock(models.m_warm_lock, true);
+			if (models.m_warm_seen.find(name) != models.m_warm_seen.end() || reads.find(resolved) != reads.end())
+				continue;
+		}
+
+		IReader* source = FS.r_open(resolved);
+		if (!source)
+			continue;
+		if (source->length() != file_size)
+		{
+			FS.r_close(source);
+			continue;
+		}
+		xr_vector<u8> bytes(file_size);
+		source->r(bytes.data(), file_size);
+		FS.r_close(source);
+		bytes_left -= size_t(file_size);
+		++(hud ? hud_warmed : world_warmed);
+
+#if defined(USE_DX11)
+		xr_vector<xr_string> textures;
+		collect_model_textures(bytes.data(), bytes.size(), textures);
+#endif
+		xrSRWLockGuard lock(models.m_warm_lock);
+		if (models.m_warm_seen.find(name) == models.m_warm_seen.end())
+			reads.emplace(resolved, std::move(bytes));
+#if defined(USE_DX11)
+		auto& requests = hud ? models.m_hud_texture_requests : models.m_world_texture_requests;
+		const size_t limit = hud ? hud_texture_queue_limit : world_texture_queue_limit;
+		for (auto& texture : textures)
+		{
+			if (requests.size() >= limit)
+				break;
+			requests.push_back(std::move(texture));
+		}
+#endif
+	}
+	if (world_warmed || hud_warmed)
+		Msg("* GRA model warmup: read %zu world and %zu HUD models", world_warmed, hud_warmed);
+}
+
+#if defined(USE_DX11)
+void CModelPool::PumpTextureQueue(xr_deque<xr_string>& requests, u64& used, u64 budget)
+{
+	// Submit a small batch to the existing texture worker pool.
+	auto* resources = dxRenderDeviceRender::Instance().Resources;
+	constexpr u64 minimum_reserve = 128 * warm_texture_mib;
+	for (unsigned i = 0; i < 2; ++i)
+	{
+		if (m_warm_vram_headroom <= minimum_reserve || used >= budget)
+			break;
+
+		xr_string name;
+		{
+			xrSRWLockGuard lock(m_warm_lock);
+			if (requests.empty())
+				break;
+			name = std::move(requests.front());
+			requests.pop_front();
+		}
+		if (name.size() >= 4 && name.compare(name.size() - 4, 4, ".dds") == 0)
+			name.resize(name.size() - 4);
+		if (!is_model_manifest_entry(name) || name.find('$') != xr_string::npos)
+			continue;
+
+		string_path dds;
+		if (!FS.exist(dds, "$game_textures$", name.c_str(), ".dds"))
+			continue;
+		const int size = FS.file_length(dds);
+		if (size <= 0)
+			continue;
+		const u64 charge = 2 * u64(size);
+		if (charge > budget - used || charge > m_warm_vram_headroom - minimum_reserve)
+			continue;
+
+		if (auto texture = resources->PrefetchTextureResident(name.c_str()))
+		{
+			m_warm_textures.push_back(texture);
+			used += charge;
+			m_warm_vram_headroom -= charge;
+
+			const auto bump = resources->m_textures_description.GetBumpName(texture->cName);
+			if (bump.size())
+			{
+				xrSRWLockGuard lock(m_warm_lock);
+				const auto limit = &requests == &m_hud_texture_requests ? hud_texture_queue_limit : world_texture_queue_limit;
+				if (requests.size() + 2 <= limit)
+				{
+					requests.emplace_back(bump.c_str());
+					xr_string height(bump.c_str());
+					height += '#';
+					requests.push_back(std::move(height));
+				}
+			}
+		}
+	}
+}
+
+void CModelPool::PumpWarmTextures()
+{
+	if (!m_warm_manifest[0] || !Device.b_is_Ready || !HW.m_pAdapter ||
+		!dxRenderDeviceRender::Instance().Resources)
+		return;
+
+	PROF_EVENT("ModelWarmup.PumpTextures");
+	dxRenderDeviceRender::Instance().Resources->PublishTextureWarmup();
+	constexpr u64 minimum_reserve = 128 * warm_texture_mib;
+	if (s32(Device.dwTimeGlobal - m_warm_vram_next_poll) >= 0)
+	{
+		m_warm_vram_next_poll = Device.dwTimeGlobal + 500;
+		m_warm_vram_headroom = 0;
+		IDXGIAdapter3* adapter = nullptr;
+		if (SUCCEEDED(HW.m_pAdapter->QueryInterface(__uuidof(IDXGIAdapter3), reinterpret_cast<void**>(&adapter))))
+		{
+			DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+			if (SUCCEEDED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)) &&
+				info.Budget > info.CurrentUsage)
+				m_warm_vram_headroom = info.Budget - info.CurrentUsage;
+			adapter->Release();
+		}
+
+		if (m_warm_vram_headroom <= minimum_reserve)
+		{
+			// Active shaders and in-flight loads have their own references.
+			m_warm_textures.clear();
+			m_world_texture_bytes = 0;
+			m_hud_texture_bytes = 0;
+		}
+	}
+
+	PumpTextureQueue(m_hud_texture_requests, m_hud_texture_bytes, 32 * warm_texture_mib);
+	PumpTextureQueue(m_world_texture_requests, m_world_texture_bytes, 96 * warm_texture_mib);
+}
+#endif
+
+bool CModelPool::TakeWarmModel(LPCSTR name, LPCSTR path, xr_vector<u8>& bytes)
+{
+	xrSRWLockGuard lock(m_warm_lock);
+	if (!m_warm_manifest[0])
+		return false;
+
+	if (m_warm_observed.size() < model_manifest_entries && is_model_manifest_entry(name) &&
+		m_warm_seen.insert(name).second)
+		m_warm_observed.emplace_back(name);
+
+	const auto hud = m_hud_warm_reads.find(path);
+	if (hud != m_hud_warm_reads.end())
+	{
+		bytes = std::move(hud->second);
+		m_hud_warm_reads.erase(hud);
+		return true;
+	}
+
+	const auto found = m_warm_reads.find(path);
+	if (found == m_warm_reads.end())
+		return false;
+	bytes = std::move(found->second);
+	m_warm_reads.erase(found);
+	return true;
+}
 #endif
 
 dxRender_Visual* CModelPool::Instance_Create(u32 type)
@@ -134,12 +552,29 @@ dxRender_Visual* CModelPool::Instance_Load(const char* N, BOOL allow_register, b
 	if (bLogging)		Msg		("- Uncached model loading: %s",fn);
 #endif // DEBUG
 
-	IReader* data = FS.r_open(fn);
-	ogf_header H;
-	data->r_chunk_safe(OGF_HEADER, &H, sizeof(H));
-	V = Instance_Create(H.type);
-	V->Load(N, data, 0);
-	FS.r_close(data);
+	const auto load_visual = [this, N](IReader* data) {
+		ogf_header header;
+		data->r_chunk_safe(OGF_HEADER, &header, sizeof(header));
+		auto* visual = Instance_Create(header.type);
+		visual->Load(N, data, 0);
+		return visual;
+	};
+
+#ifndef _EDITOR
+	xr_vector<u8> warm_bytes;
+	if (TakeWarmModel(N, fn, warm_bytes))
+	{
+		PROF_EVENT("ModelWarmup.Hit");
+		IReader data(warm_bytes.data(), int(warm_bytes.size()));
+		V = load_visual(&data);
+	}
+	else
+#endif
+	{
+		IReader* data = FS.r_open(fn);
+		V = load_visual(data);
+		FS.r_close(data);
+	}
 	g_pGamePersistent->RegisterModel(V);
 
 	// Registration
@@ -213,6 +648,9 @@ CModelPool::CModelPool()
 
 CModelPool::~CModelPool()
 {
+#ifndef _EDITOR
+	EndLevelModelWarmup();
+#endif
 	Destroy();
 	xr_delete(g_pMotionsContainer);
 }

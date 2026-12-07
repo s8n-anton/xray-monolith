@@ -124,6 +124,15 @@ public:
 
 	// Low level resource creation
 	CTexture* _CreateTexture(LPCSTR Name);
+#if defined(USE_DX11)
+	ref_texture PrefetchTextureResident(LPCSTR name);
+	void FinishTextureWarmup();
+	void PublishTextureWarmup();
+private:
+	xr_unordered_set<shared_str> m_texture_warmup_queued;
+	xr_vector<ref_texture> m_texture_warmup_ready;
+public:
+#endif
 	CTexture* _FindTexture(LPCSTR Name);
 	void _DeleteTexture(const CTexture* T);
 
