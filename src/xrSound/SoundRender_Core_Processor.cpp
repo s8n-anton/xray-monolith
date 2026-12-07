@@ -19,6 +19,22 @@ CSoundRender_Emitter* CSoundRender_Core::i_play(ref_sound* S, BOOL _loop, float 
 	return E;
 }
 
+bool CSoundRender_Core::try_refresh_occlusion(Fvector& position, Fvector* triangle, float& result)
+{
+	constexpr u32 max_queries = 128;
+	constexpr u64 budget_us = 2000;
+	const u64 budget_ticks = CPU::qpc_freq * budget_us / 1000000;
+	if (m_occlusion_queries >= max_queries || (budget_ticks && m_occlusion_ticks >= budget_ticks))
+		return false;
+
+	PROF_EVENT("Sound.OcclusionRay");
+	const u64 started = CPU::QPC();
+	result = get_occlusion(position, .2f, triangle);
+	m_occlusion_ticks += CPU::QPC() - started;
+	++m_occlusion_queries;
+	return true;
+}
+
 void CSoundRender_Core::update(const Fvector& P, const Fvector& D, const Fvector& N)
 {
 	PROF_EVENT("CSoundRender_Core::update");
@@ -44,6 +60,8 @@ void CSoundRender_Core::update(const Fvector& P, const Fvector& D, const Fvector
 	float dt_sec = fTimer_Delta;
 	fTimer_Value = new_tm;
 
+	m_occlusion_ticks = 0;
+	m_occlusion_queries = 0;
 	s_emitters_u ++;
 
 	// Firstly update emitters, which are now being rendered
