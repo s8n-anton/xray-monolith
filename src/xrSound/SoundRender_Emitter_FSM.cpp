@@ -138,7 +138,8 @@ void CSoundRender_Emitter::update(float dt)
 		fTimeToStop = fTime + (get_length_sec() / psSpeedOfSound); 
 		fTimeToPropagade = fTime;
 		fade_volume = 1.f;
-		occluder_volume = SoundRender->get_occlusion(p_source.position, .2f, occluder);
+		if (!g_sound_occlusion_cache_enabled.load(std::memory_order_acquire))
+			occluder_volume = SoundRender->get_occlusion(p_source.position, .2f, occluder);
 		smooth_volume = p_source.base_volume * p_source.volume * (owner_data->s_type == st_Effect
 			                                                          ? psSoundVEffects * psSoundVFactor
 			                                                          : psSoundVMusic * psSoundVMusicFactor) * (b2D ? 1.f : occluder_volume);
@@ -166,7 +167,8 @@ void CSoundRender_Emitter::update(float dt)
 		fTimeToStop = 0xffffffff;
 		fTimeToPropagade = fTime;
 		fade_volume = 1.f;
-		occluder_volume = SoundRender->get_occlusion(p_source.position, .2f, occluder);
+		if (!g_sound_occlusion_cache_enabled.load(std::memory_order_acquire))
+			occluder_volume = SoundRender->get_occlusion(p_source.position, .2f, occluder);
 		smooth_volume = p_source.base_volume * p_source.volume * (owner_data->s_type == st_Effect
 			                                                          ? psSoundVEffects * psSoundVFactor
 			                                                          : psSoundVMusic * psSoundVMusicFactor) * (b2D ? 1.f : occluder_volume);
@@ -402,13 +404,17 @@ BOOL CSoundRender_Emitter::update_culling(float dt)
             // Avoid reusing a ray after teleportation or rapid travel. Ordinary motion remains rate-limited.
             const bool displaced = m_occlusion_source.distance_to_sqr(p_source.position) >= 1.f ||
                 m_occlusion_listener.distance_to_sqr(listener) >= 1.f;
-            if (m_occlusion_cache.NeedsRefresh(dt, epoch, displaced))
+            float refreshed;
+            if (m_occlusion_cache.NeedsRefresh(dt, epoch, displaced) &&
+                SoundRender->try_refresh_occlusion(p_source.position, occluder, refreshed))
             {
-                m_occlusion_cache.Store(SoundRender->get_occlusion(p_source.position, .2f, occluder), epoch);
+                if (!m_occlusion_cache.valid)
+                    occluder_volume = refreshed;
+                m_occlusion_cache.Store(refreshed, epoch);
                 m_occlusion_source = p_source.position;
                 m_occlusion_listener = listener;
             }
-            occ = m_occlusion_cache.value;
+            occ = m_occlusion_cache.valid ? m_occlusion_cache.value : occluder_volume;
         }
 		volume_lerp(occluder_volume, occ, 1.f, dt);
 		clamp(occluder_volume, 0.f, 1.f);

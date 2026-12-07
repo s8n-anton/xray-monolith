@@ -56,6 +56,8 @@ protected:
 	CSoundRender_Environment s_user_environment;
 
 	int m_iPauseCounter;
+	u64 m_occlusion_ticks = 0;
+	u32 m_occlusion_queries = 0;
 public:
 	// Cache
 	CSoundRender_Cache cache;
@@ -129,6 +131,7 @@ public:
 
 	virtual float get_occlusion_to(const Fvector& hear_pt, const Fvector& snd_pt, float dispersion = 0.2f);
 	float get_occlusion(Fvector& P, float R, Fvector* occ) override;
+	bool try_refresh_occlusion(Fvector& position, Fvector* triangle, float& result);
 	CSoundRender_Environment* get_environment(const Fvector& P);
 
 	void env_load();
