@@ -317,8 +317,16 @@ void CSheduler::ProcessStep()
 	// Normal priority
 	u32 dwTime = Device.dwTimeGlobal;
 	CTimer eTimer;
-	for (int i = 0; !Items.empty() && Top().dwTimeForExecute < dwTime; ++i)
+	const bool budgeted = Device.dwPrecacheFrame == 0 && CPU::qpc_freq;
+	bool processed = false;
+	for (bool visited = false; !Items.empty() && Top().dwTimeForExecute < dwTime; visited = true)
 	{
+		const u64 now = budgeted ? CPU::QPC() : 0;
+		if (budgeted && visited && now >= cycles_limit)
+		{
+			psShedulerTarget += psShedulerReaction * 3;
+			break;
+		}
 		u32 delta_ms = dwTime - Top().dwTimeForExecute;
 
 		// Update
@@ -347,6 +355,15 @@ void CSheduler::ProcessStep()
 		// Insert into priority Queue
 		Pop();
 
+		constexpr u8 max_budget_deferrals = 8;
+		if (budgeted && processed && T.budget_deferrals < max_budget_deferrals &&
+			u64(T.update_cost_us) * CPU::qpc_freq / 1000000 > cycles_limit - now)
+		{
+			++T.budget_deferrals;
+			ItemsProcessed.push_back(T);
+			continue;
+		}
+
 		// Real update call
 		// Msg ("------- %d:",Device.dwFrame);
 #ifdef DEBUG
@@ -364,7 +381,8 @@ void CSheduler::ProcessStep()
 
 
 		m_current_step_obj = T.Object;
-		// try {
+		const u64 started = budgeted ? CPU::QPC() : 0;
+		processed = true;
 		T.Object->shedule_Update(clampr(Elapsed, u32(1), u32(_max(u32(T.Object->shedule.t_max), u32(1000)))));
 		if (!m_current_step_obj)
 		{
@@ -391,6 +409,12 @@ void CSheduler::ProcessStep()
 		TNext.dwTimeOfLastExecute = dwTime;
 		TNext.Object = T.Object;
 		TNext.scheduled_name = T.Object->shedule_Name();
+		TNext.update_cost_us = T.update_cost_us;
+		if (budgeted)
+		{
+			const u32 cost = u32(std::min<u64>((CPU::QPC() - started) * 1000000 / CPU::qpc_freq, u32(-1)));
+			TNext.update_cost_us = T.update_cost_us ? u32((7ull * T.update_cost_us + cost) / 8) : cost;
+		}
 		ItemsProcessed.push_back(TNext);
 
 
@@ -406,16 +430,6 @@ void CSheduler::ProcessStep()
 		// }
 #endif // DEBUG
 
-		//
-		if ((i % 3) != (3 - 1))
-			continue;
-
-		if (Device.dwPrecacheFrame == 0 && CPU::QPC() > cycles_limit)
-		{
-			// we have maxed out the load - increase heap
-			psShedulerTarget += (psShedulerReaction * 3);
-			break;
-		}
 	}
 
 	// Push "processed" back
@@ -445,7 +459,6 @@ void CSheduler::Update()
 	// Initialize
 	Device.Statistic->Sheduler.Begin();
 	cycles_start = CPU::QPC();
-	cycles_limit = CPU::qpc_freq * u64(iCeil(psShedulerCurrent)) / 1000i64 + cycles_start;
 	internal_Registration();
 	g_bSheduleInProgress = TRUE;
 
@@ -480,7 +493,9 @@ void CSheduler::Update()
 		T.dwTimeOfLastExecute = dwTime;
 	}
 
-	// Normal (sheduled)
+	// Normal callbacks have their own budget after realtime callbacks.
+	cycles_start = CPU::QPC();
+	cycles_limit = cycles_start + u64(double(CPU::qpc_freq) * psShedulerCurrent / 1000.0);
 	ProcessStep();
 	m_processing_now = false;
 #ifdef DEBUG_SCHEDULER

@@ -12,7 +12,8 @@ private:
 		u32 dwTimeOfLastExecute;
 		shared_str scheduled_name;
 		ISheduled* Object;
-		u32 dwPadding; // for align-issues
+		u32 update_cost_us = 0;
+		u8 budget_deferrals = 0;
 
 		IC bool operator <(Item& I)
 		{
