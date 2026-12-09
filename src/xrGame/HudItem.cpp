@@ -712,6 +712,17 @@ void CHudItem::render_item_3d_ui()
 	}
 }
 
+bool CHudItem::HasHudMotionReached(u32 state, float fraction) const
+{
+	if (!m_bStopAtEndAnimIsRunning || m_startedMotionState != state)
+		return false;
+
+	// The HUD timer already includes the final animation speed and end offset.
+	const s32 elapsed = static_cast<s32>(Device.dwTimeGlobal - m_dwMotionStartTm);
+	const s32 duration = static_cast<s32>(m_dwMotionEndTm - m_dwMotionStartTm);
+	return elapsed >= 0 && (duration <= 0 || double(elapsed) >= double(duration) * fraction);
+}
+
 extern float g_end_modif;
 
 u32 CHudItem::PlayHUDMotion(shared_str M, BOOL bMixIn, CHudItem* W, u32 state, float speed, float end, bool bMixIn2)

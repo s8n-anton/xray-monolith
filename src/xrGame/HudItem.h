@@ -123,6 +123,8 @@ protected:
 		bool m_bStopAtEndAnimIsRunning;
 	};
 
+	bool HasHudMotionReached(u32 state, float fraction) const;
+
 	attachable_hud_item* m_attachable;
 
 	float m_fLR_CameraFactor; // Фактор бокового наклона худа при ходьбе [-1; +1]
