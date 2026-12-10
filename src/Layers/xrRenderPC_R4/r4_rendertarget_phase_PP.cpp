@@ -227,6 +227,21 @@ void CRenderTarget::phase_3DSSReticle_temporal()
     rendering_thermal_overlay = false;
     std::swap(rt_Generic_0, rt_gra_thermal_overlay);
     thermal_overlay_ready = thermal;
+    if (optical_overlay_ready && !thermal)
+    {
+        // Occlude the scene with the same coverage used by the late lens composite.
+        HW.pContext->OMSetRenderTargets(0, nullptr, nullptr);
+        u_setrt(rt_Generic_0, nullptr, nullptr, nullptr);
+        auto& coverage = s_dlss_copy->E[5];
+        RCache.set_Element(coverage);
+        RCache.set_CullMode(CULL_NONE);
+        RCache.set_Stencil(FALSE);
+        RCache.set_ColorWriteEnable(D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
+        RCache.set_c("gra_encode", 1.f, 0.f, 0.f, 0.f);
+        DrawNativeScreenQuad(coverage, float(rt_Generic_0->dwWidth), float(rt_Generic_0->dwHeight));
+        RCache.set_ColorWriteEnable();
+        RCache.set_CullMode(CULL_CCW);
+    }
     u_setrt(rt_Generic_0, nullptr, nullptr, dlss::SceneDepth());
     // Release the overlay RTV before the near-blur pass binds it as an SRV.
     HW.pContext->OMSetRenderTargets(0, nullptr, nullptr);
