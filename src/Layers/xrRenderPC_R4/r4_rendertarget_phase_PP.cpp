@@ -128,6 +128,12 @@ ref_rt& CRenderTarget::PostprocessSource()
 
 void CRenderTarget::DrawNativeScreenQuad(ref_selement& element, float width, float height)
 {
+    RCache.set_Element(element);
+    DrawBoundNativeScreenQuad(width, height);
+}
+
+void CRenderTarget::DrawBoundNativeScreenQuad(float width, float height)
+{
     u32 offset;
     auto* vertices = static_cast<FVF::TL*>(RCache.Vertex.Lock(4, g_combine->vb_stride, offset));
     const u32 color = color_rgba(0, 0, 0, 255);
@@ -136,7 +142,6 @@ void CRenderTarget::DrawNativeScreenQuad(ref_selement& element, float width, flo
     vertices[2].set(width, height, EPS_S, 1, color, 1, 1);
     vertices[3].set(width, 0, EPS_S, 1, color, 1, 0);
     RCache.Vertex.Unlock(4, g_combine->vb_stride);
-    RCache.set_Element(element);
     RCache.set_Geometry(g_combine);
     RCache.Render(D3DPT_TRIANGLELIST, offset, 0, 4, 0, 2);
 }
@@ -175,6 +180,12 @@ bool CRenderTarget::CanUseNativeOpticalOverlay()
 {
     return dlss::Active() && !dlss::UsesFsr() && !RImplementation.o.dx11_hdr10 &&
         ps_r2_nightvision <= 0 && ps_r2_heatvision <= 0;
+}
+
+bool CRenderTarget::CanReplayOpticalLasersUnderNvg()
+{
+    return Device.true_pip_on && dlss::Active() && !dlss::UsesFsr() && !RImplementation.o.dx11_hdr10 &&
+        ps_r2_nightvision > 0 && ps_r2_heatvision <= 0;
 }
 
 // Resolve scope images that move independently of the main view outside its temporal history.
@@ -351,6 +362,10 @@ void CRenderTarget::phase_dlss_postprocess()
         HW.pContext->OMSetRenderTargets(0, nullptr, nullptr);
     }
 	const bool nativeReflex = dlss::Active();
+    const bool nativeDlss = nativeReflex && !dlss::UsesFsr();
+    const auto& viewport = Device.m_SecondViewport;
+    const bool primaryScopeActive = viewport.IsSVPActive() && !viewport.svp_alt_sight;
+    const bool nvgScopeReplay = primaryScopeActive && CanReplayOpticalLasersUnderNvg();
 	const bool dlssOutput = dlss::Evaluate(color, rt_gra_motion_resolved->pSurface, rt_gra_reactive->pSurface);
 	dlss::EndScene();
 	if (!dlss::Configured()) return;
@@ -427,13 +442,52 @@ void CRenderTarget::phase_dlss_postprocess()
     }
 
     const auto& graph = RImplementation.GMBase.RGraph;
-    if (nativeReflex && optical_overlay_ready && (!graph.mapGraWorldLasers.empty() ||
-        !graph.mapGraHudLasers.empty() || !graph.mapReflexHUDSorted.empty()))
+    const bool hasLasers = !graph.mapGraWorldLasers.empty() || !graph.mapGraHudLasers.empty();
+    const bool opticalOverlayNeedsDepth = nativeReflex && optical_overlay_ready &&
+        (hasLasers || !graph.mapReflexHUDSorted.empty());
+    if (opticalOverlayNeedsDepth || (nvgScopeReplay && hasLasers && !graph.mapScopeHUDSorted.empty()))
     {
         u_setrt(rt_dlss_post_source, nullptr, nullptr, HW.pBaseZB);
         RCache.set_CullMode(CULL_CCW);
         RCache.set_Stencil(FALSE);
         draw_eyepiece_depth();
+    }
+
+    u32 laserOcclusionBit = 0;
+    if (capture_nvg_laser && nativeDlss && hasLasers && !graph.mapScopeHUDSorted.empty() &&
+        !primaryScopeActive)
+    {
+        const auto optic = ReadSvpOptics();
+        if (!optic.HasElectronicImage() && !optic.IsScreen())
+        {
+            EnsureScopeShaders();
+            if (s_scope_depth_write && s_scope_depth_write->E[0])
+            {
+                laserOcclusionBit = 0x80;
+                // Mask the aperture in display space so HUD and world lasers use the same occlusion.
+                auto& clearStencilBit = s_dlss_copy->E[1];
+                RCache.set_Element(clearStencilBit);
+                RCache.set_c("gra_encode", 1.f, 0.f, 0.f, 0.f);
+                RCache.set_CullMode(CULL_NONE);
+                RCache.set_ColorWriteEnable(0);
+                RCache.set_Stencil(TRUE, D3DCMP_ALWAYS, 0, laserOcclusionBit, laserOcclusionBit,
+                    D3DSTENCILOP_KEEP, D3DSTENCILOP_REPLACE, D3DSTENCILOP_KEEP);
+                DrawBoundNativeScreenQuad(w, h);
+
+                RCache.set_CullMode(CULL_CCW);
+                draw_scope(s_scope_depth_write, [laserOcclusionBit]()
+                {
+                    RCache.set_c("scope_phase", 0);
+                    RCache.set_c("scope_depth_value", -1.f);
+                    RCache.set_Z(FALSE);
+                    RCache.set_ColorWriteEnable(0);
+                    RCache.set_Stencil(TRUE, D3DCMP_ALWAYS, laserOcclusionBit, laserOcclusionBit, laserOcclusionBit,
+                        D3DSTENCILOP_KEEP, D3DSTENCILOP_REPLACE, D3DSTENCILOP_KEEP);
+                });
+                RCache.set_ColorWriteEnable();
+                RCache.set_Stencil(FALSE);
+            }
+        }
     }
     extern Fvector4 ps_ssfx_wpn_dof_1;
     extern int ps_r__svp_wpn_dof;
@@ -450,26 +504,28 @@ void CRenderTarget::phase_dlss_postprocess()
         RCache.set_CullMode(CULL_CCW);
         RCache.set_Stencil(FALSE);
         RCache.set_ColorWriteEnable();
-        RImplementation.GMBase.r_dsgraph_render_native_lasers(true, false);
+        RImplementation.GMBase.r_dsgraph_render_native_lasers(true, false, laserOcclusionBit);
 
         u_setrt(rt_dlss_post_source, nullptr, nullptr, HW.pBaseZB);
         if (capture_nvg_laser)
             RCache.set_RT(rt_gra_nvg_laser->pRT, 3);
         // Unbind the laser capture before applying it as a shader input.
         HW.pContext->OMSetRenderTargets(1, &rt_dlss_post_source->pRT, HW.pBaseZB);
+        RCache.set_Element(s_dof->E[2]);
         RCache.set_CullMode(CULL_NONE);
-        RCache.set_Stencil(FALSE);
+        RCache.set_Stencil(laserOcclusionBit != 0, D3DCMP_EQUAL, 0, laserOcclusionBit, 0);
         RCache.set_ColorWriteEnable();
-        DrawNativeScreenQuad(s_dof->E[2], w, h);
+        DrawBoundNativeScreenQuad(w, h);
     }
     if (capture_nvg_laser)
         RCache.set_RT(rt_gra_nvg_laser->pRT, 3);
-    if (!graph.mapGraWorldLasers.empty() || !graph.mapGraHudLasers.empty())
+    if (hasLasers)
     {
         RCache.set_CullMode(CULL_CCW);
         RCache.set_Stencil(FALSE);
         RCache.set_ColorWriteEnable();
-        RImplementation.GMBase.r_dsgraph_render_native_lasers(true, true);
+        RImplementation.GMBase.r_dsgraph_render_native_lasers(true, true, laserOcclusionBit);
+        RCache.set_Stencil(FALSE);
     }
 
     if (!graph.mapReflexHUDSorted.empty())

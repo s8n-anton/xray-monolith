@@ -150,14 +150,15 @@ public:
 
 	template<typename T, bool Reverse>
 	void r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T, Reverse>& graph, bool _clear = true,
-		const Fvector4* scope_hud_params = nullptr, bool (*accept)(const ShaderElement&) = nullptr);
+		const Fvector4* scope_hud_params = nullptr, bool (*accept)(const ShaderElement&) = nullptr,
+		u32 rejectStencil = 0);
 	void r_dsgraph_capture_hud();
 #if RENDER == R_R4
 	void r_dsgraph_extract_native_ui();
 	void r_dsgraph_render_native_ui(bool renderHudUi);
 	void r_dsgraph_extract_native_lasers();
 	void r_dsgraph_render_scope_lasers(bool scopePerspective);
-	void r_dsgraph_render_native_lasers(bool world, bool hud);
+	void r_dsgraph_render_native_lasers(bool world, bool hud, u32 rejectStencil);
 #endif
 	void r_dsgraph_render_hud(bool _clear = true);
 	void r_dsgraph_render_hud_svp();

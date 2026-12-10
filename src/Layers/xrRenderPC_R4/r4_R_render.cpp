@@ -833,7 +833,8 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 	{
 		svp_stats::section_begin(svp_stats::SEC_SVP_COMBINE);
 		const auto optic = ReadSvpOptics();
-		const bool replayLasers = CRenderTarget::CanUseNativeOpticalOverlay() &&
+		const bool replayLasers = (CRenderTarget::CanUseNativeOpticalOverlay() ||
+			CRenderTarget::CanReplayOpticalLasersUnderNvg()) &&
 			!optic.HasElectronicImage() && !optic.IsScreen() && !GMBase.RGraph.mapScopeHUDSorted.empty();
 		TargetSVP->SetActive();
 		if (RImplementation.o.ssfx_volumetric)

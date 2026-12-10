@@ -143,7 +143,7 @@ static bool is_laser_effect(const ShaderElement& element)
 
 template<typename T, bool Reverse>
 void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T, Reverse>& graph, bool _clear,
-	const Fvector4* scope_hud_params, bool (*accept)(const ShaderElement&))
+	const Fvector4* scope_hud_params, bool (*accept)(const ShaderElement&), u32 rejectStencil)
 {
 #if defined(USE_DX11) && RENDER == R_R4
     gra_temporal::SetIdentity(nullptr, nullptr);
@@ -170,6 +170,10 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 		dxRender_Visual* V = item.pVisual;
 		VERIFY(V && V->shader._get());
 		RCache.set_Element(item.pSE);
+#if defined(USE_DX11) && RENDER == R_R4
+		if (rejectStencil)
+			RCache.set_Stencil(is_laser_effect(*item.pSE), D3DCMP_EQUAL, 0, rejectStencil, 0);
+#endif
 		if (scope_hud_params)
 			RCache.set_c("m_hud_params", *scope_hud_params);
 		// hud matrices resolve through the pose latch, everything else passes through untouched
@@ -676,15 +680,15 @@ void CDSGraphManager::r_dsgraph_render_scope_lasers(bool scopePerspective)
     }
 }
 
-void CDSGraphManager::r_dsgraph_render_native_lasers(bool world, bool hud)
+void CDSGraphManager::r_dsgraph_render_native_lasers(bool world, bool hud, u32 rejectStencil)
 {
     if (world)
-        r_dsgraph_render_graph_sorted(RGraph.mapGraWorldLasers, true);
+        r_dsgraph_render_graph_sorted(RGraph.mapGraWorldLasers, true, nullptr, nullptr, rejectStencil);
     if (!hud || RGraph.mapGraHudLasers.empty()) return;
 
     CHudInitializer initializer(true);
     RImplementation.rmNear();
-    r_dsgraph_render_graph_sorted(RGraph.mapGraHudLasers, true);
+    r_dsgraph_render_graph_sorted(RGraph.mapGraHudLasers, true, nullptr, nullptr, rejectStencil);
     RImplementation.rmNormal();
 }
 

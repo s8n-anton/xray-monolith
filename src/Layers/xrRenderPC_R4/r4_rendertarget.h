@@ -259,6 +259,7 @@ public:
     ref_shader s_gra_nvg_history;
     ref_shader s_gra_blur_vectors;
     void DrawNativeScreenQuad(ref_selement& element, float width, float height);
+    void DrawBoundNativeScreenQuad(float width, float height);
     void PrepareBlurMotion();
     void PrepareFsrColor(ref_rt& destination);
 
@@ -513,6 +514,7 @@ public:
 	void phase_3DSSReticle_temporal();
 	void phase_3DSSReticle(const ref_rt* legacy_scene = nullptr); // Redotix99: for 3D Shader Based Scopes
 	static bool CanUseNativeOpticalOverlay();
+	static bool CanReplayOpticalLasersUnderNvg();
 	bool draw_scope_lasers(const ref_rt& color, bool scopePerspective);
 	void phase_svp_capture(bool replayLasers);
 	bool svp_nearblur_pass(); // pip near-field defocus dispatch, true when it ran else the caller copies
