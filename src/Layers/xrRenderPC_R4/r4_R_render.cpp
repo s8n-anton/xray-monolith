@@ -140,11 +140,8 @@ static void discard_svp_replay(CDSGraphManager& manager, CDetailManager* details
 	}
 }
 
-static void reset_svp_history(CRenderTarget* main, CRenderTarget* scope)
+static void reset_svp_history(CRenderTarget* scope)
 {
-	dlss::InvalidateHistory();
-	if (main)
-		main->m_taa_seed_history = true;
 	if (!scope)
 		return;
 
@@ -359,7 +356,7 @@ void CRender::Render()
 	}
 	static SvpViewportHistory viewportHistory;
 	if (viewportHistory.Advance(svp, Device.dwFrame, requestedRoute, viewport.svp_optic_epoch, newTarget))
-		reset_svp_history(TargetMain, TargetSVP);
+		reset_svp_history(TargetSVP);
 	if (svp)
 	{
 		// pip CPU-side cost probe for the SVP gbuffer, throttled log while r__svp_diag is on

@@ -263,12 +263,6 @@ void EndScene(bool invalidateHistory)
     if (invalidateHistory) { ResetHistory(); jitterIndex = 0; haveCamera = false; previousJitter = {}; }
 }
 
-void InvalidateHistory()
-{
-    ResetHistory();
-    previousJitter = {};
-}
-
 void TraceEvaluations(unsigned count) { traceEvaluations = count; }
 
 bool Evaluate(ID3D11Texture2D* color, ID3D11Texture2D* motion, ID3D11Texture2D* reactive)

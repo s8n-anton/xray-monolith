@@ -11,7 +11,6 @@ void ReleaseTargets();
 void ShutdownDevice();
 void BeginScene();
 void EndScene(bool invalidateHistory = false);
-void InvalidateHistory();
 unsigned HistoryGeneration();
 bool NvgWashoutAvailable();
 bool Active();
