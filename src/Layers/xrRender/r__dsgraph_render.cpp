@@ -77,12 +77,35 @@ void __fastcall mapMatrix_Render(mapMatrixItems& N)
 }
 
 // ALPHA
-void __fastcall sorted_L1(mapSorted_Node* N)
+enum class SortedStencil { Default, StampOcular, MaskLaser };
+
+template<SortedStencil stencil>
+void __fastcall render_sorted_L1(mapSorted_Node* N)
 {
 	VERIFY(N);
 	dxRender_Visual* V = N->val.pVisual;
 	VERIFY(V && V->shader._get());
 	RCache.set_Element(N->val.se);
+#if RENDER == R_R4
+	constexpr u32 ocularBit = R_dsgraph_structure::OcularLaserStencilBit;
+	if constexpr (stencil == SortedStencil::StampOcular)
+	{
+		RCache.set_Z(FALSE);
+		RCache.set_ColorWriteEnable(0);
+		RCache.set_Stencil(TRUE, D3DCMP_ALWAYS, ocularBit, ocularBit, ocularBit,
+			D3DSTENCILOP_KEEP, D3DSTENCILOP_REPLACE, D3DSTENCILOP_KEEP);
+	}
+	if constexpr (stencil == SortedStencil::MaskLaser)
+	{
+		const auto& passes = N->val.se->passes;
+		const bool isLaser = std::any_of(passes.begin(), passes.end(), [](const auto& pass)
+		{
+			return pass && pass->ps &&
+				!strncmp(pass->ps->cName.c_str(), "models_laserbeam", sizeof("models_laserbeam") - 1);
+		});
+		RCache.set_Stencil(isLaser, D3DCMP_EQUAL, 0, ocularBit, 0);
+	}
+#endif
 	RCache.set_xform_world(N->val.Matrix);
 	RImplementation.apply_object(N->val.pObject);
 	RImplementation.apply_lmaterial();
@@ -90,6 +113,11 @@ void __fastcall sorted_L1(mapSorted_Node* N)
     gra_temporal::SetIdentity(V, N->val.pObject);
 #endif
 	V->Render(calcLOD(N->key, V->vis.sphere.R));
+}
+
+void __fastcall sorted_L1(mapSorted_Node* N)
+{
+	render_sorted_L1<SortedStencil::Default>(N);
 }
 
 void __fastcall water_node_ssr(mapSorted_Node* N)
@@ -767,9 +795,10 @@ void R_dsgraph_structure::r_dsgraph_render_sorted()
 }
 
 #if RENDER == R_R4
-void R_dsgraph_structure::r_dsgraph_render_native_lasers()
+void R_dsgraph_structure::r_dsgraph_render_native_lasers(bool maskOcular)
 {
-	mapGraWorldLasers.traverseRL(sorted_L1);
+	const auto draw = maskOcular ? render_sorted_L1<SortedStencil::MaskLaser> : sorted_L1;
+	mapGraWorldLasers.traverseRL(draw);
 	mapGraWorldLasers.clear();
 	if (!mapGraHudLasers.size())
 		return;
@@ -778,8 +807,20 @@ void R_dsgraph_structure::r_dsgraph_render_native_lasers()
 	Device.mFullTransform = Device.mFullTransformHud;
 	RCache.set_xform_project(Device.mProjectHud);
 	rmNear();
-	mapGraHudLasers.traverseRL(sorted_L1);
+	mapGraHudLasers.traverseRL(draw);
 	mapGraHudLasers.clear();
+	rmNormal();
+	Device.mFullTransform = oldTransform;
+	RCache.set_xform_project(Device.mProject);
+}
+
+void R_dsgraph_structure::r_dsgraph_stamp_laser_ocular()
+{
+	const Fmatrix oldTransform = Device.mFullTransform;
+	Device.mFullTransform = Device.mFullTransformHud;
+	RCache.set_xform_project(Device.mProjectHud);
+	rmNear();
+	mapScopeHUDSorted.traverseRL(render_sorted_L1<SortedStencil::StampOcular>);
 	rmNormal();
 	Device.mFullTransform = oldTransform;
 	RCache.set_xform_project(Device.mProject);
@@ -800,7 +841,10 @@ void R_dsgraph_structure::r_dsgraph_render_ScopeSorted()  //  Redotix99: for 3D 
 	// Rendering
 	rmNear();
 	mapScopeHUDSorted.traverseRL(sorted_L1);
-	mapScopeHUDSorted.clear();
+#if RENDER == R_R4
+	if (!dlss::Active() || dlss::UsesFsr() || ps_r2_nightvision <= 0)
+#endif
+		mapScopeHUDSorted.clear();
 	rmNormal();
 
 	// Restore projection

@@ -746,6 +746,7 @@ void CRenderTarget::phase_combine()
 		PIX_EVENT(phase_pp);
 		phase_pp();
 	}
+	RImplementation.mapScopeHUDSorted.clear();
 
 	//	Re-adapt luminance
 	RCache.set_Stencil(FALSE);

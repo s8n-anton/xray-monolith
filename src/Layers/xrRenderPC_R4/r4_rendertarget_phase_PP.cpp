@@ -305,6 +305,7 @@ void CRenderTarget::phase_dlss_postprocess()
         color = rt_gra_nvg_packed->pSurface;
         HW.pContext->OMSetRenderTargets(0, nullptr, nullptr);
     }
+    const bool nativeDlss = dlss::Active() && !dlss::UsesFsr();
 	const bool dlssOutput = dlss::Evaluate(color, rt_gra_motion_resolved->pSurface, rt_gra_reactive->pSurface);
 	dlss::EndScene();
 	if (!dlss::Configured()) return;
@@ -377,12 +378,31 @@ void CRenderTarget::phase_dlss_postprocess()
 	const bool native_lasers = RImplementation.mapGraWorldLasers.size() || RImplementation.mapGraHudLasers.size();
 	if (native_lasers)
 	{
+        extern Fvector4 ps_s3ds_param_3;
+        const auto reticleType = int(ps_s3ds_param_3.y);
+        constexpr int screenReticle = 6, flatScreenReticle = 8;
+        const bool maskOcular = nativeDlss && capture_nvg_laser && RImplementation.mapScopeHUDSorted.size() &&
+            !Device.m_SecondViewport.IsSVPActive() && ps_s3ds_param_3.x < 0.5f &&
+            reticleType != screenReticle && reticleType != flatScreenReticle;
+        if (maskOcular)
+        {
+            constexpr u32 ocularBit = R_dsgraph_structure::OcularLaserStencilBit;
+            RCache.set_Element(s_dlss_copy->E[1]);
+            RCache.set_c("gra_encode", 1.f, 0.f, 0.f, 0.f);
+            RCache.set_CullMode(CULL_NONE);
+            RCache.set_ColorWriteEnable(0);
+            RCache.set_Stencil(TRUE, D3DCMP_ALWAYS, 0, ocularBit, ocularBit,
+                D3DSTENCILOP_KEEP, D3DSTENCILOP_REPLACE, D3DSTENCILOP_KEEP);
+            DrawBoundNativeScreenQuad(w, h);
+            RImplementation.r_dsgraph_stamp_laser_ocular();
+        }
         if (capture_nvg_laser)
             RCache.set_RT(rt_gra_nvg_laser->pRT, 3);
 		RCache.set_CullMode(CULL_CCW);
 		RCache.set_Stencil(FALSE);
 		RCache.set_ColorWriteEnable();
-		RImplementation.r_dsgraph_render_native_lasers();
+		RImplementation.r_dsgraph_render_native_lasers(maskOcular);
+        RCache.set_Stencil(FALSE);
         if (capture_nvg_laser)
         {
             RCache.set_RT(nullptr, 3);

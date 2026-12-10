@@ -221,7 +221,9 @@ public:
 	void r_dsgraph_render_lods(bool _setup_zb, bool _clear);
 	void r_dsgraph_render_sorted();
 #if RENDER == R_R4
-	void r_dsgraph_render_native_lasers();
+	static constexpr u32 OcularLaserStencilBit = 0x80;
+	void r_dsgraph_render_native_lasers(bool maskOcular);
+	void r_dsgraph_stamp_laser_ocular();
 #endif
 #if defined(USE_DX11)
 	void r_dsgraph_render_ScopeSorted(); // Redotix99: for 3D Shader Based Scopes
