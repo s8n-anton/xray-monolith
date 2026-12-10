@@ -232,6 +232,7 @@ public:
     ref_shader s_gra_post_inputs;
     ref_shader s_gra_blur_vectors;
     void DrawNativeScreenQuad(ref_selement& element, float width, float height);
+    void DrawBoundNativeScreenQuad(float width, float height);
     void DrawNvgLightPass(ref_rt& destination, ref_selement& element, float eighth = 0.f, const Fvector4* history = nullptr);
     void StabilizeNvgWashout(float jitterX, float jitterY);
     void PrepareBlurMotion();

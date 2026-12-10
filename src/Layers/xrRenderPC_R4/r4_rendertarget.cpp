@@ -93,16 +93,19 @@ public:
     void Compile(CBlender_Compile& C) override
     {
         IBlender::Compile(C);
-        if (C.iElement > 4) return;
+        if (C.iElement > 5) return;
+        const bool overlay = C.iElement >= 4;
+        const bool coverage = C.iElement == 5;
         C.r_Pass("gra_screen",
             C.iElement == 3 ? "gra_gamma" : C.iElement == 2 ? "gra_sharpen" : "gra_copy",
-            FALSE, FALSE, FALSE, C.iElement == 4, D3DBLEND_SRCALPHA, D3DBLEND_INVSRCALPHA);
+            FALSE, FALSE, FALSE, overlay, coverage ? D3DBLEND_ZERO : D3DBLEND_SRCALPHA, D3DBLEND_INVSRCALPHA);
         C.r_dx10Texture("gra_image",
-            C.iElement == 4 ? "$user$gra_thermal_overlay" :
+            overlay ? "$user$gra_thermal_overlay" :
             C.iElement == 1 || C.iElement == 3 ? r2_RT_albedo : "$user$dlss_output");
         const u32 sampler = C.r_dx10Sampler("gra_sampler");
         C.i_dx10Address(sampler, D3DTADDRESS_CLAMP);
-        C.i_dx10Filter(sampler, D3DTEXF_LINEAR, D3DTEXF_NONE, D3DTEXF_LINEAR);
+        const auto filter = coverage ? D3DTEXF_POINT : D3DTEXF_LINEAR;
+        C.i_dx10Filter(sampler, filter, D3DTEXF_NONE, filter);
         C.r_End();
     }
 };

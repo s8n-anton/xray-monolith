@@ -125,6 +125,12 @@ ref_rt& CRenderTarget::PostprocessSource()
 
 void CRenderTarget::DrawNativeScreenQuad(ref_selement& element, float width, float height)
 {
+    RCache.set_Element(element);
+    DrawBoundNativeScreenQuad(width, height);
+}
+
+void CRenderTarget::DrawBoundNativeScreenQuad(float width, float height)
+{
     u32 offset;
     auto* vertices = static_cast<FVF::TL*>(RCache.Vertex.Lock(4, g_combine->vb_stride, offset));
     const u32 color = color_rgba(0, 0, 0, 255);
@@ -133,7 +139,6 @@ void CRenderTarget::DrawNativeScreenQuad(ref_selement& element, float width, flo
     vertices[2].set(width, height, EPS_S, 1, color, 1, 1);
     vertices[3].set(width, 0, EPS_S, 1, color, 1, 0);
     RCache.Vertex.Unlock(4, g_combine->vb_stride);
-    RCache.set_Element(element);
     RCache.set_Geometry(g_combine);
     RCache.Render(D3DPT_TRIANGLELIST, offset, 0, 4, 0, 2);
 }
@@ -199,6 +204,19 @@ void CRenderTarget::phase_3DSSReticle_temporal()
     std::swap(rt_Generic_0, rt_gra_thermal_overlay);
     thermal_overlay_ready = thermal;
     optical_overlay_ready = optical;
+    if (optical && !thermal)
+    {
+        HW.pContext->OMSetRenderTargets(0, nullptr, nullptr);
+        u_setrt(rt_Generic_0, nullptr, nullptr, nullptr);
+        RCache.set_Element(s_dlss_copy->E[5]);
+        RCache.set_CullMode(CULL_NONE);
+        RCache.set_Stencil(FALSE);
+        RCache.set_ColorWriteEnable(D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
+        RCache.set_c("gra_encode", 1.f, 0.f, 0.f, 0.f);
+        DrawBoundNativeScreenQuad(float(rt_Generic_0->dwWidth), float(rt_Generic_0->dwHeight));
+        RCache.set_ColorWriteEnable();
+        RCache.set_CullMode(CULL_CCW);
+    }
     u_setrt(rt_Generic_0, nullptr, nullptr, dlss::SceneDepth());
     HW.pContext->OMSetRenderTargets(0, nullptr, nullptr);
 }
