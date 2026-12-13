@@ -52,6 +52,7 @@ local _full = page {
 	list_bool { id = "r__svp_electronic_live" },
 	list_bool { id = "r__svp_high_detail" },
 	list_bool { id = "r__svp_local_exposure" },
+	list_bool { id = "r__svp_sss_sun" },
 	track {
 		id = "r__svp_cull_ssa",
 		def = 4,

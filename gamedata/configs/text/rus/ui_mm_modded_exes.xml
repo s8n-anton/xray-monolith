@@ -1597,6 +1597,12 @@
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_local_exposure_desc">
 		<text>Использовать экспозицию по изображению внутри линзы. Если выключено, используется экспозиция основной камеры.</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_sss_sun">
+		<text>Контактные тени в прицеле (SSS)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_sss_sun_desc">
+		<text>Добавляет контактные тени от солнечного света на траве и объектах внутри прицела. Требует включённых экранных теней (SSS). Может снизить FPS при прицеливании.</text>
+	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_cull_ssa">
 		<text>Отсечение мелких объектов</text>
 	</string>

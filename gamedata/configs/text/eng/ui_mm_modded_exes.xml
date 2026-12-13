@@ -444,6 +444,12 @@
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_local_exposure_desc">
 		<text>Use auto exposure measured inside the scope. Off uses the main camera's exposure.</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_sss_sun">
+		<text>Scope Contact Shadows (SSS)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_sss_sun_desc">
+		<text>Adds screen-space contact shadows from sunlight inside the scope. Requires Screen Space Shadows. May reduce FPS while aiming.</text>
+	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_cull_ssa">
 		<text>Small Object Culling</text>
 	</string>
