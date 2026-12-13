@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "../xrRenderPC_R4/gra_sss_empty.h"
 #include "RenderDimensions.h"
 
 
@@ -851,6 +852,21 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 			}
 		}
 	}
+
+#if defined(USE_DX11) && RENDER == R_R4
+    // Run the original slot refresh/eviction first, including its frame cadence.
+    if (Lights_Array &&
+        gra_sss::can_skip(LP, RImplementation.LP_pending, LightSlot))
+    {
+        // White is the neutral light multiplier. Reset both temporal inputs and
+        // the packed result on this viewport, including after target recreation.
+        const FLOAT neutral[4] = { 1.f, 1.f, 1.f, 1.f };
+        HW.pContext->ClearRenderTargetView(rt_ssfx_sss_ext->pRT, neutral);
+        HW.pContext->ClearRenderTargetView(rt_ssfx_sss_ext2->pRT, neutral);
+        HW.pContext->ClearRenderTargetView(rt_ssfx_sss_tmp->pRT, neutral);
+        return;
+    }
+#endif
 
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
