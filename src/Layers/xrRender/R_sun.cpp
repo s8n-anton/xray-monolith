@@ -1,4 +1,7 @@
 #include "stdafx.h"
+#if defined(USE_DX11) && RENDER == R_R4
+#include "../xrRenderPC_R4/gra_tree_instances.h"
+#endif
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/irenderable.h"
 #include "FBasicVisual.h"
@@ -449,7 +452,13 @@ void CRender::render_sun_cascade(u32 cascade_ind, const xr_vector<ISpatialShared
                 RCache.set_xform_world(Fidentity);
                 RCache.set_xform_view(Fidentity);
                 RCache.set_xform_project(fuckingsun->X.D.combine);
+#if defined(USE_DX11) && RENDER == R_R4
+                gra_trees::drawing_sun = true;
+#endif
                 cascade.GMCascade.r_dsgraph_render_graph(0);
+#if defined(USE_DX11) && RENDER == R_R4
+                gra_trees::drawing_sun = false;
+#endif
 
                 if (psDeviceFlags2.test(rsGrassShadow) && cascade_ind <= ps_ssfx_grass_shadows.x)
                 {

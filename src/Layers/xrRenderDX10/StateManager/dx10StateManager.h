@@ -14,6 +14,7 @@ public:
 	void Apply();
 #ifdef USE_DX11
     bool ShadowBatchStateSafe();
+    bool SunTreeStateSafe();
 #endif
 
 	//	Unmaps all constant bindings.

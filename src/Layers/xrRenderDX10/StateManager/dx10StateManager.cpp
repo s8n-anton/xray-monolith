@@ -191,6 +191,18 @@ void dx10StateManager::ValidateBDesc()
 
 //	Sends states to DX10 runtime, creates new state objects if nessessary
 #ifdef USE_DX11
+bool dx10StateManager::SunTreeStateSafe()
+{
+    ValidateDSDesc();
+    ValidateBDesc();
+    if (!m_pDepthStencilState || !m_pBlendState) return false;
+    // The alpha-cutout tree pass can enable blending with colour writes masked.
+    auto blend = m_BDesc;
+    for (auto& rt : blend.RenderTarget)
+        if (!rt.RenderTargetWriteMask) rt.BlendEnable = FALSE;
+    return gra_render::shadow_batch_state_safe(m_DSDesc, blend);
+}
+
 bool dx10StateManager::ShadowBatchStateSafe()
 {
     ValidateDSDesc();

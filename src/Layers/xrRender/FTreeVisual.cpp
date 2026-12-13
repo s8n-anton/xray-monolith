@@ -509,6 +509,33 @@ struct FTreeVisual_common
 };
 #endif
 
+#if defined(USE_DX11) && RENDER == R_R4
+void FTreeVisual::PackTreeInstance(Fvector4 *rows) const
+{
+    const auto pack = [](Fvector4 *dst, const Fmatrix &m)
+    {
+        dst[0].set(m._11, m._21, m._31, m._41);
+        dst[1].set(m._12, m._22, m._32, m._42);
+        dst[2].set(m._13, m._23, m._33, m._43);
+    };
+    const auto &view = RCache.get_xform_view();
+    Fmatrix combined;
+    pack(rows, xform);
+    if (prepared_valid && !memcmp(&prepared_view, &view, sizeof(Fmatrix)) &&
+        !memcmp(&prepared_world, &xform, sizeof(Fmatrix)))
+        pack(rows + 3, prepared_combined);
+    else
+    {
+        combined.mul_43(view, xform);
+        pack(rows + 3, combined);
+    }
+    const float s = ps_r__Tree_SBC * 1.3333f;
+    rows[6].set(s * c_scale.rgb.x, s * c_scale.rgb.y, s * c_scale.rgb.z, s * c_scale.hemi);
+    rows[7].set(s * c_bias.rgb.x, s * c_bias.rgb.y, s * c_bias.rgb.z, s * c_bias.hemi);
+    rows[8].set(s * c_scale.sun, s * c_bias.sun, 0, 0);
+}
+#endif
+
 void FTreeVisual::Render(float LOD)
 {
 	PROF_EVENT("FTreeVisual::Render");

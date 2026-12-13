@@ -12,6 +12,7 @@
 #include "FTreeVisual.h"
 #if defined(USE_DX11) && RENDER == R_R4
 #include "StaticDrawPacketPolicy.h"
+#include "../xrRenderPC_R4/gra_tree_instances.h"
 #endif
 #include "CHudInitializer.h"
 
@@ -236,6 +237,144 @@ void CDSGraphManager::SetPreparedWorld(const Fmatrix* world)
 }
 #endif
 
+#if defined(USE_DX11) && RENDER == R_R4
+static bool tree_instance_candidate(const RenderPacket& packet)
+{
+    const auto* pass = packet.source_pass;
+    const auto* v = packet.item.pVisual;
+    if (!v || (v->Type != MT_TREE_ST && v->Type != MT_TREE_PM) || !pass ||
+        packet.item.pMatrix || packet.item.pObject || packet.static_batch ||
+        !v->shader || !Fvisual::StaticPassSafe(*pass)) return false;
+
+    // The compressed pipeline key can collide. Require the exact deferred pass
+    // and its live bindings; reject multipass, custom and blended materials.
+    if (pass->vs._get() != packet.pVS || pass->ps->ps != packet.pPS ||
+        pass->constants._get() != packet.pCS || pass->state->state != packet.pState ||
+        pass->T._get() != packet.pTextures || packet.pGS || packet.pHS || packet.pDS) return false;
+    const char* name = packet.pVS->cName.c_str();
+    if (!name || strncmp(name, "deffer_tree", 11) != 0) return false;
+    for (const auto id : {SE_R2_NORMAL_HQ, SE_R2_NORMAL_LQ})
+    {
+        const auto& element = v->shader->E[id];
+        if (!element || element->passes.size() != 1 || element->passes[0]._get() != pass) continue;
+        const auto& flags = element->flags;
+        return !flags.bStrictB2F && !flags.bDistort && !flags.bEmissive && !flags.bWmark &&
+            !flags.isWater && !flags.iScopeLense;
+    }
+    return false;
+}
+
+static bool sun_tree_candidate(const RenderPacket& packet)
+{
+    const auto* tree = static_cast<FTreeVisual*>(packet.item.pVisual);
+    const auto* pass = packet.source_pass;
+    if (!pass || !pass->vs || !pass->ps || !pass->state || !pass->state->state || !tree->shader ||
+        !tree->rm_geom || !tree->dwPrimitives || tree->HasShadowBatch() || packet.item.pObject ||
+        packet.item.pMatrix || packet.static_batch || packet.pGS || packet.pHS || packet.pDS ||
+        !pass->vs->tree_shadow_inputs || !pass->ps->static_draw_safe || pass->vs._get() != packet.pVS ||
+        pass->ps->ps != packet.pPS || pass->constants._get() != packet.pCS ||
+        pass->state->state != packet.pState || pass->T._get() != packet.pTextures) return false;
+    const auto& element = tree->shader->E[SE_R2_SHADOW];
+    if (!element || element->passes.size() != 1 || element->passes[0]._get() != pass) return false;
+    const auto& flags = element->flags;
+    return !flags.bStrictB2F && !flags.bDistort && !flags.bEmissive && !flags.bWmark &&
+        !flags.isWater && !flags.iScopeLense;
+}
+
+// Only group visible, opaque ST trees within one uninterrupted material run.
+// The queue is shared with other views. Never reorder it in place.
+struct TreeRun
+{
+    struct Item
+    {
+        gra_trees::key key;
+        FTreeVisual* tree;
+        float lod;
+        unsigned order;
+    };
+    static constexpr unsigned limit = 1024;
+    Item items[limit];
+    const SPass* pass = nullptr;
+    unsigned size = 0;
+    bool compatible = false, sun = false;
+
+    bool accepts(const RenderPacket& packet)
+    {
+        if (packet.item.pVisual->Type != MT_TREE_ST || !packet.pCS ||
+            !(sun ? sun_tree_candidate(packet) : tree_instance_candidate(packet)))
+            return false;
+        if (pass != packet.source_pass)
+        {
+            flush();
+            pass = packet.source_pass;
+            compatible = true;
+            for (const char* name : {"m_xform", "m_xform_v", "c_scale", "c_bias", "c_sun"})
+            {
+                auto* constant = packet.pCS->get(name);
+                if (constant && (constant->destination & RC_dest_pixel)) compatible = false;
+            }
+        }
+        return compatible;
+    }
+
+    void push(FTreeVisual* tree, float lod)
+    {
+        if (size == limit) flush();
+        const auto& g = tree->rm_geom;
+        // Match R_LOD::set_LOD exactly when the material actually consumes triLOD.
+        const unsigned level = RCache.LOD.c_LOD ?
+            unsigned(clampr<float>(ceil(lod * lod * lod * lod * lod * 8.f), 1, 7)) : 0;
+        using gra_trees::id;
+        items[size] = {{level, id(g->vb), id(g->ib), id(g->dcl._get()), g->vb_stride, tree->vBase, tree->vCount,
+                        tree->iBase, tree->dwPrimitives, 0}, tree, lod, size};
+        ++size;
+    }
+
+    void flush()
+    {
+        if (!size) return;
+        if ((sun && (!RCache.matches_shadow_batch_pass(*pass) || !StateManager.SunTreeStateSafe())) ||
+            !gra_temporal::CanDrawTrees(pass->vs->vs))
+        {
+            // Unsupported VS or history contract. Keep the original draw order.
+            for (unsigned i = 0; i < size; ++i)
+            {
+                RCache.LOD.set_LOD(items[i].lod);
+                items[i].tree->Render(items[i].lod);
+            }
+            size = 0;
+            return;
+        }
+        std::sort(items, items + size, [](const Item& a, const Item& b)
+        {
+            if (a.key.fields() != b.key.fields()) return a.key.fields() < b.key.fields();
+            return a.order < b.order;
+        });
+        FTreeVisual* members[gra_temporal::tree_limit];
+        for (unsigned first = 0; first < size;)
+        {
+            unsigned n = 0;
+            while (n < gra_temporal::tree_limit && first + n < size &&
+                   items[first].key.fields() == items[first + n].key.fields())
+            {
+                members[n] = items[first + n].tree;
+                ++n;
+            }
+            const bool drawn = n > 1 && gra_temporal::DrawTrees(pass->vs->vs, members, n, items[first].lod);
+            if (!drawn)
+                for (unsigned i = 0; i < n; ++i)
+                {
+                    const auto& item = items[first + i];
+                    RCache.LOD.set_LOD(item.lod);
+                    item.tree->Render(item.lod);
+                }
+            first += n;
+        }
+        size = 0;
+    }
+};
+#endif
+
 void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _priority, bool _clear, bool static_geometry)
 {
 	RCache.set_xform_world(Fidentity);
@@ -323,6 +462,14 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 
         #if defined(USE_DX11) && RENDER == R_R4
         std::shared_ptr<Fvisual::StaticBatch> batch;
+        const bool sun = gra_trees::drawing_sun &&
+            RImplementation.phase == CRender::PHASE_SMAP;
+        const bool instance = static_geometry && _priority == 0 && !iPass &&
+            (sun || RImplementation.phase == CRender::PHASE_NORMAL) && !RImplementation.o.dx10_msaa;
+        // Like RCache, scratch belongs to the single immediate-context render owner.
+        static TreeRun run;
+        run.pass = nullptr;
+        run.sun = sun;
         const SPass* batch_pass = nullptr;
         u32 batch_first = 0, batch_count = 0, batch_vertices = 0, combined_draws = 0, combined_members = 0;
         float batch_lod = 0.f;
@@ -354,6 +501,8 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
                 pass->state->state == packet.pState && pass->T._get() == packet.pTextures;
             if (batch && (!eligible || batch != mesh->static_batch || batch_pass != pass || batch_lod != packet_lod ||
                 !gra_render::adjacent_static_range(batch_first, batch_count, mesh->static_batch_first_index))) flush_static();
+            const bool collect = instance && run.accepts(packet);
+            if (instance && !collect) run.flush();
 #endif
             auto& currentKey = packet.sortKey;
             if (currentKey.high != high)
@@ -427,6 +576,14 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 			}
 
 			float LOD = calcLOD(svp_ssa(item.ssa), item.pVisual->vis.sphere.R);
+#if defined(USE_DX11) && RENDER == R_R4
+            if (collect && !RCache.is_TessEnabled() && LOD >= 0.f && LOD <= 1.f)
+            {
+                run.push(static_cast<FTreeVisual*>(item.pVisual), LOD);
+                continue;
+            }
+            if (collect) run.flush();
+#endif
 #ifdef USE_DX11
 			RCache.LOD.set_LOD(LOD);
 #endif
@@ -456,6 +613,7 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 		}
 
 #if defined(USE_DX11) && RENDER == R_R4
+        if (instance) run.flush();
         flush_static();
         { PROF_EVENT("Render.Static.BatchStats");
           PROF_TAG("Draws", combined_draws);

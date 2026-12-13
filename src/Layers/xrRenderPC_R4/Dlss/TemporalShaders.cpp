@@ -1,6 +1,8 @@
 #include "stdafx.h"
 #include "TemporalShaders.h"
-#include "TemporalShaderSource.h"
+#include "TreeInstanceShader.h"
+#include "../gra_tree_instances.h"
+#include "../../xrRender/FTreeVisual.h"
 #include "DlssIntegration.h"
 #include "../../xrRenderDX10/dx10ConstantBuffer.h"
 #include <wrl/client.h>
@@ -31,7 +33,8 @@ struct Program
     unsigned flags = 0;
     ComPtr<ID3D11DeviceChild> native;
     ComPtr<ID3DBlob> bytecode;
-    ComPtr<ID3D11VertexShader> vertex;
+    ComPtr<ID3D11VertexShader> vertex, tree_native, tree_temporal;
+    ComPtr<ID3D11Buffer> tree_buffer;
     ComPtr<ID3D11PixelShader> pixel;
     ComPtr<ID3D11Buffer> history_buffer;
     std::vector<Copy> copies;
@@ -45,7 +48,7 @@ struct Program
     unsigned motion_register = unsigned(-1);
     std::map<u64, ComPtr<ID3D11PixelShader>> linked_pixels;
     std::atomic<bool> ready{false};
-    bool attempted = false;
+    bool attempted = false, shadow_tree = false;
     bool original_legacy_output = false;
     bool vertex_resources = false;
     // Alpha-tested cut-outs drawn with colour blending: opaque for history, weighted by alpha at the edges.
@@ -188,14 +191,14 @@ struct OriginalVariable
     unsigned slot, offset, bytes;
 };
 
-bool SameBindings(ID3D11ShaderReflection *original, ID3D11ShaderReflection *adapted)
+bool SameBindings(ID3D11ShaderReflection *original, ID3D11ShaderReflection *adapted, bool tree = false)
 {
     D3D11_SHADER_DESC desc{};
     if (FAILED(adapted->GetDesc(&desc)))
         return false;
-    const auto owned = [](const char *name)
+    const auto owned = [tree](const char *name)
     {
-        return !strcmp(name, "GRA_PreviousDraw") || !strcmp(name, "GRA_MotionSettings") ||
+        return (tree && !strcmp(name, "GRA_TreeBatch")) || !strcmp(name, "GRA_PreviousDraw") || !strcmp(name, "GRA_MotionSettings") ||
                !strcmp(name, "GRA_RasterSettings") || !strcmp(name, "GRA_CameraHistory");
     };
     // The compiler may discard the old material's MV-only calculations.
@@ -233,6 +236,34 @@ bool SameBindings(ID3D11ShaderReflection *original, ID3D11ShaderReflection *adap
         }
     }
     return true;
+}
+
+bool TreeShader(Program &program, const std::string &source, const std::string &entry,
+                ID3D11ShaderReflection *original, ComPtr<ID3D11VertexShader> &shader)
+{
+    std::string body;
+    if (!TreeSource(source, entry, body)) return false;
+    if (program.shadow_tree) PinShadowGlobals(body, original);
+    ComPtr<ID3DBlob> code, error;
+    if (FAILED(D3DCompile(body.data(), body.size(), program.name.c_str(), nullptr, nullptr,
+                          entry.c_str(), program.target.c_str(), program.flags, 0, &code, &error)))
+    {
+        return false;
+    }
+    ComPtr<ID3D11ShaderReflection> reflection;
+    return SUCCEEDED(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection))) &&
+        TreeSignature(original, reflection.Get()) && SameBindings(original, reflection.Get(), true) &&
+        SUCCEEDED(HW.pDevice->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader));
+}
+
+bool AllocateTreeBuffer(Program &program)
+{
+    D3D11_BUFFER_DESC cb{};
+    cb.ByteWidth = tree_limit * 9 * sizeof(Fvector4);
+    cb.Usage = D3D11_USAGE_DYNAMIC;
+    cb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    cb.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    return SUCCEEDED(HW.pDevice->CreateBuffer(&cb, nullptr, &program.tree_buffer));
 }
 
 bool Prepare(Program &program)
@@ -315,6 +346,17 @@ bool Prepare(Program &program)
     std::string source(static_cast<const char *>(preprocessed->GetBufferPointer()), preprocessed->GetBufferSize());
     while (!source.empty() && source.back() == '\0')
         source.pop_back();
+    if (program.shadow_tree)
+    {
+        // The shadow pass never needs motion outputs or temporal history.
+        const bool ok = TreeShader(program, source, program.entry, original.Get(), program.tree_native) &&
+            AllocateTreeBuffer(program);
+        program.bytecode.Reset();
+        std::string().swap(program.source);
+        std::vector<std::pair<std::string, std::string>>().swap(program.definitions);
+        program.ready.store(ok, std::memory_order_release);
+        return ok;
+    }
     if (vertex && !program.vertex_resources &&
         (!program.name.compare(0, 11, "deffer_tree") || !program.name.compare(0, 13, "deffer_detail") ||
          !program.name.compare(0, 7, "details")))
@@ -467,6 +509,13 @@ bool Prepare(Program &program)
     else if (FAILED(HW.pDevice->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
                                                   &program.pixel)))
         return false;
+    if (vertex && !program.name.compare(0, 11, "deffer_tree"))
+    {
+        if ((!program.history_size || program.frame_animation == 1) &&
+            TreeShader(program, source, program.entry, original.Get(), program.tree_native) &&
+            TreeShader(program, adapted, "gra_temporal_main", reflected.Get(), program.tree_temporal))
+            AllocateTreeBuffer(program);
+    }
     original.Reset();
     reflected.Reset();
     if (vertex)
@@ -563,14 +612,18 @@ void Register(const char *name, const char *target, const char *entry, const voi
               const D3D_SHADER_MACRO *defines, unsigned flags, ID3D11DeviceChild *shader, const void *bytecode,
               size_t bytes)
 {
-    if (shader && target[0] == 'v' && !Candidate(name))
+    const bool shadow_tree = target[0] == 'v' && (!strcmp(name, "shadow_direct_tree") ||
+        !strcmp(name, "shadow_direct_tree_aref") || !strcmp(name, "shadow_direct_tree_s") ||
+        !strcmp(name, "shadow_direct_tree_s_aref"));
+    if (shader && target[0] == 'v' && !shadow_tree && !Candidate(name))
     {
         std::lock_guard<std::mutex> guard(programs_mutex);
         unowned_vertex[shader] = name;
     }
-    if (!shader || !Candidate(name) || (target[0] != 'v' && target[0] != 'p'))
+    if (!shader || (!shadow_tree && !Candidate(name)) || (target[0] != 'v' && target[0] != 'p'))
         return;
     auto program = std::make_shared<Program>();
+    program->shadow_tree = shadow_tree;
     program->name = name;
     program->target = target;
     program->entry = entry;
@@ -587,7 +640,9 @@ void Register(const char *name, const char *target, const char *entry, const voi
         std::lock_guard<std::mutex> guard(programs_mutex);
         programs[shader] = program;
     }
-    if (enabled && !Prepare(*program))
+    if (shadow_tree)
+        Prepare(*program);
+    else if (enabled && !Prepare(*program))
         Msg("! [GRA temporal] Material history unavailable: %s (%s)", name, target);
 }
 
@@ -609,7 +664,7 @@ void Initialize()
     {
         std::lock_guard<std::mutex> guard(programs_mutex);
         for (const auto &entry : programs)
-            pending.push_back(entry.second);
+            if (!entry.second->shadow_tree) pending.push_back(entry.second);
     }
     unsigned prepared = 0;
     for (const auto &program : pending)
@@ -634,7 +689,7 @@ void RegisterPass(ID3D11VertexShader *vertex, ID3D11PixelShader *pixel)
         return;
     {
         std::lock_guard<std::mutex> guard(programs_mutex);
-        if (!programs.count(vertex) || !programs.count(pixel))
+        if (!programs.count(vertex) || programs.at(vertex)->shadow_tree || !programs.count(pixel))
             return;
         passes.emplace(vertex, pixel);
     }
@@ -707,7 +762,7 @@ bool Geometry(ID3D11VertexShader *shader)
         const auto found = programs.find(shader);
         cached_vertex = found == programs.end() ? nullptr : found->second;
     }
-    return cached_vertex != nullptr;
+    return cached_vertex && !cached_vertex->shadow_tree;
 }
 
 void Projection(Fmatrix &matrix, bool previous)
@@ -904,6 +959,47 @@ void BeginFrame()
     }
 }
 
+// Only the render owner touches this pointer, during one RenderInstanced call.
+static Program *tree_draw = nullptr;
+
+bool CanDrawTrees(ID3D11VertexShader *shader)
+{
+    if (!shader) return false;
+    const bool shadow = RImplementation.phase == CRender::PHASE_SMAP;
+    if (!shadow && !scene_geometry) return false;
+    Geometry(shader);
+    return cached_vertex && cached_vertex->shadow_tree == shadow &&
+        cached_vertex->ready.load(std::memory_order_acquire) && cached_vertex->tree_buffer;
+}
+
+bool DrawTrees(ID3D11VertexShader *shader, FTreeVisual *const *trees, unsigned count, float lod)
+{
+    static_assert(sizeof(Fvector4) == 16 && tree_limit == 64, "Tree shader ABI");
+    if (count < 2 || count > tree_limit || !CanDrawTrees(shader)) return false;
+    auto &program = *cached_vertex;
+    ID3D11Buffer *buffer = program.tree_buffer.Get();
+    auto *context = HW.pContext;
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(context->Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
+    for (unsigned i = 0; i < count; ++i)
+        trees[i]->PackTreeInstance(static_cast<Fvector4 *>(mapped.pData) + i * 9);
+    context->Unmap(buffer, 0);
+
+    auto *first = trees[0];
+    RCache.LOD.set_LOD(lod);
+    first->FTreeVisual::Render(lod); // Common wind, previous wind and benders, no draw.
+    RCache.set_Geometry(first->rm_geom);
+    ComPtr<ID3D11Buffer> previous;
+    context->VSGetConstantBuffers(11, 1, &previous);
+    context->VSSetConstantBuffers(11, 1, &buffer);
+    tree_draw = &program;
+    RCache.RenderInstanced(D3DPT_TRIANGLELIST, first->vBase, first->vCount, first->iBase, first->dwPrimitives, count);
+    tree_draw = nullptr;
+    context->VSSetConstantBuffers(11, 1, previous.GetAddressOf());
+    RCache.stat.r.s_flora.add(first->vCount * count);
+    return true;
+}
+
 bool Bind(CBackend &backend, unsigned base_vertex, unsigned first, unsigned count, bool indexed)
 {
     if (!enabled || !scene_geometry || !dlss::TemporalScene())
@@ -937,6 +1033,7 @@ bool Bind(CBackend &backend, unsigned base_vertex, unsigned first, unsigned coun
     if (!raster_settings || !settings[0] || !settings[std::size(settings) - 1] || !RImplementation.Target->rt_gra_motion)
         return reject("NO JITTER: motion resources not ready");
     auto &vertex = *cached_vertex;
+    auto *selected_vertex = tree_draw ? vertex.tree_temporal.Get() : vertex.vertex.Get();
     // The pixel shader cannot carry motion output (not an owned material, or no linked variant):
     // still jitter the geometry, as FSR assumes every scene draw is, and leave motion to the resolve pass.
     const auto jitter_only = [&](const char *reason)
@@ -946,10 +1043,10 @@ bool Bind(CBackend &backend, unsigned base_vertex, unsigned first, unsigned coun
         auto *context = HW.pContext;
         ID3D11Buffer *constants = raster_settings.Get();
         context->VSSetConstantBuffers(12, 1, &constants);
-        if (backend.temporal_bound_vertex != vertex.vertex.Get())
+        if (backend.temporal_bound_vertex != selected_vertex)
         {
-            context->VSSetShader(vertex.vertex.Get(), nullptr, 0);
-            backend.temporal_bound_vertex = vertex.vertex.Get();
+            context->VSSetShader(selected_vertex, nullptr, 0);
+            backend.temporal_bound_vertex = selected_vertex;
         }
         if (backend.temporal_bound_pixel)
         {
@@ -1106,10 +1203,10 @@ bool Bind(CBackend &backend, unsigned base_vertex, unsigned first, unsigned coun
     constants = settings[(legacy_target ? 0 : 4) + (current_hud ? 2 : 0) + (valid ? 1 : 0) +
                          (blended ? 8 : 0) + (additive ? 16 : 0)].Get();
     context->PSSetConstantBuffers(12, 1, &constants);
-    if (backend.temporal_bound_vertex != vertex.vertex.Get())
+    if (backend.temporal_bound_vertex != selected_vertex)
     {
-        context->VSSetShader(vertex.vertex.Get(), nullptr, 0);
-        backend.temporal_bound_vertex = vertex.vertex.Get();
+        context->VSSetShader(selected_vertex, nullptr, 0);
+        backend.temporal_bound_vertex = selected_vertex;
     }
     if (backend.temporal_bound_pixel != linked_pixel.Get())
     {
@@ -1132,7 +1229,12 @@ bool Bind(CBackend &backend, unsigned base_vertex, unsigned first, unsigned coun
 
 void Restore(CBackend &backend)
 {
-    if (backend.temporal_bound_vertex)
+    if (tree_draw)
+    {
+        HW.pContext->VSSetShader(tree_draw->tree_native.Get(), nullptr, 0);
+        backend.temporal_bound_vertex = tree_draw->tree_native.Get();
+    }
+    else if (backend.temporal_bound_vertex)
     {
         HW.pContext->VSSetShader(backend.vs, nullptr, 0);
         backend.temporal_bound_vertex = nullptr;

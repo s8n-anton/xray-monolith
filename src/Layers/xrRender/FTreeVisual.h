@@ -33,9 +33,11 @@ protected:
 #endif
 public:
 #if defined(USE_DX11) && RENDER == R_R4
+    void PackTreeInstance(Fvector4 *rows) const;
     static void BuildShadowGeometry(const xr_vector<dxRender_Visual*>& visuals);
     static void ResetShadowStats();
     static void ProfileShadowStats();
+    bool HasShadowBatch() const { return bool(shadow_batch); }
     void SelectShadowBatch(u32 ticket);
     bool DrawShadowBatch(float lod, u32 ticket);
     bool DrawShadowGeometry();
