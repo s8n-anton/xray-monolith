@@ -32,6 +32,7 @@ struct ECORE_API SVS : public xr_resource_named
     bool particle_position_safe = false, particle_uses_vp = false;
     bool tree_shadow_batch_safe = false;
     u32 tree_shadow_inputs = 0;
+    bool item_shadow_safe = false;
     bool shadow_depth_cache_safe = false;
     u32 shadow_shader_revision = 0;
 #endif

@@ -9,6 +9,7 @@
 //#include "stdafx.h"
 #include "pch_script.h"
 #include "inventory_item_object.h"
+#include "../xrEngine/gra_item_shadow.h"
 
 
 CInventoryItemObject::CInventoryItemObject()
@@ -130,7 +131,9 @@ void CInventoryItemObject::load(IReader& packet)
 
 void CInventoryItemObject::renderable_Render(IDSGraphManager* DM)
 {
+    gra_item::submission pair(DM, &CPhysicItem::XFORM(), false);
 	CPhysicItem::renderable_Render		(DM);
+    pair.second = true;
 	CInventoryItem::renderable_Render	(DM);
 }
 

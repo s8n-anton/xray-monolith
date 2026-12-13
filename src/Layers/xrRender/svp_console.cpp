@@ -129,9 +129,14 @@ int ps_r__svp_light_cull = 1; // svp cone-cull the mirrored light blends, skip a
 int ps_r__svp_corner_mask = 1; // svp stencil the dead corners outside the eyepiece disc so the lighting + combine passes skip them (1 = on)
 int scope_debug = 0;
 
+#if defined(USE_DX11)
+#include "../xrRenderPC_R4/ShadowItemDedup.h"
+#endif
+
 void svp_console_init()
 {
 #if defined(USE_DX11)
+    CMD4(CCC_Integer, "r__shadow_dedup", &gra_item::enabled, 0, 1);
 	// true PiP scope cvars are DX11-only, do not register them on the DX10/9/8 renderers (the backing
 	// vars keep their 0 defaults so the shared code still reads them as off)
 	CMD4(CCC_Integer, "r__hom_moc", &ps_r__hom_moc, 0, 1);

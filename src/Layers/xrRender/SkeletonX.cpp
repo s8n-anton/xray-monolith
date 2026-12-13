@@ -20,6 +20,10 @@
 #include "../../xrEngine/fmesh.h"
 #include "../../xrCPU_Pipe/xrCPU_Pipe.h"
 
+#if defined(USE_DX11) && RENDER == R_R4
+#include "../xrRenderPC_R4/ShadowItemDedup.h"
+#endif
+
 shared_str s_bones_array_const;
 shared_str s_bones_array_prev_const;
 
@@ -234,6 +238,17 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 #endif
 
 	RCache.stat.r.s_dynamic.add(vCount);
+#if defined(USE_DX11) && RENDER == R_R4
+    static_assert(RM_SKINNING_SOFT == 0 && RM_SINGLE == 1 && RM_SKINNING_1B == 2 && RM_SKINNING_4B == 5);
+    gra_item::saved* pending = nullptr;
+    auto repeated_item = [&](const Fvector4* palette, unsigned count)
+    {
+        using gra_item::id;
+        const gra_item::geometry mesh{id(Parent),id(this),id(hGeom->vb),id(hGeom->ib),id(hGeom->dcl._get()),
+            unsigned(RenderMode),hGeom->vb_stride,vCount,iOffset,pCount,count};
+        return gra_item::draws.check(*gra_item::packet,mesh,&RCache.xforms.m_w,&RCache.xforms.m_wvp,palette,pending);
+    };
+#endif
 	switch (RenderMode)
 	{
 	case RM_SKINNING_SOFT:
@@ -246,9 +261,15 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 			Fmatrix W;
 			W.mul_43(RCache.xforms.m_w, bones[u16(RMS_boneid)].mRenderTransform);
 			RCache.set_xform_world(W);
+#if defined(USE_DX11) && RENDER == R_R4
+            if (gra_item::packet && repeated_item(nullptr,0)) return;
+#endif
 			//
 			RCache.set_Geometry(hGeom);
 			RCache.Render(D3DPT_TRIANGLELIST, 0, 0, vCount, iOffset, pCount);
+#if defined(USE_DX11) && RENDER == R_R4
+            if (pending) gra_item::draws.commit(pending);
+#endif
 			RCache.stat.r.s_dynamic_inst.add(vCount);
 		}
 		break;
@@ -266,6 +287,7 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 				PROF_EVENT("SEND_MATRICES");
 				u32 count = RMS_bonecount;
 #if defined(USE_DX11) && RENDER == R_R4
+                bool block = false;
                 const Fvector4* current_rows = bones == Parent->bone_instances
                     ? Parent->RenderPalette(count, false)
                     : (snapshot->rows.size() >= count * 3 ? snapshot->rows.data() : nullptr);
@@ -275,6 +297,7 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
                 {
                     const bool current_block = RCache.set_vertex_array_block(array, current_rows, count * 3);
                     const bool previous_block = !previous_rows || RCache.set_vertex_array_block(array_prev, previous_rows, count * 3);
+                    block = current_block;
                     if (!current_block || !previous_block)
                     {
                         for (u32 row = 0; row < count * 3; ++row)
@@ -308,11 +331,17 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 					}
 #endif
 				}
+#if defined(USE_DX11) && RENDER == R_R4
+                if (gra_item::packet && block && array && !array->handler && repeated_item(current_rows,count)) return;
+#endif
 			}
 
 			// render
 			RCache.set_Geometry(hGeom);
 			RCache.Render(D3DPT_TRIANGLELIST, 0, 0, vCount, iOffset, pCount);
+#if defined(USE_DX11) && RENDER == R_R4
+            if (pending) gra_item::draws.commit(pending);
+#endif
 			if (RM_SKINNING_1B == RenderMode)
 				RCache.stat.r.s_dynamic_1B.add(vCount);
 			else if (RM_SKINNING_2B == RenderMode)

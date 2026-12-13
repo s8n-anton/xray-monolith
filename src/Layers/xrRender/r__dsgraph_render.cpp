@@ -12,6 +12,8 @@
 #include "FTreeVisual.h"
 #if defined(USE_DX11) && RENDER == R_R4
 #include "StaticDrawPacketPolicy.h"
+#include "../xrRenderPC_R4/ShadowItemDedup.h"
+extern bool IsNativeShadowMatrix(R_constant*);
 #include "../xrRenderPC_R4/gra_tree_instances.h"
 #endif
 #include "CHudInitializer.h"
@@ -470,6 +472,12 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
         static TreeRun run;
         run.pass = nullptr;
         run.sun = sun;
+        // A queue position is unique only within this shadow projection.
+        const bool item_view = gra_item::target < 4 && !static_geometry && !_priority && !iPass &&
+            RImplementation.phase == CRender::PHASE_SMAP && i_mask[fl_shmap] && !i_mask[fl_normal] &&
+            !Device.m_SecondViewport.IsSVPFrame() && !RImplementation.o.dx10_msaa;
+        const bool dedup = item_view && gra_item::enabled;
+        if (dedup) gra_item::draws.begin();
         const SPass* batch_pass = nullptr;
         u32 batch_first = 0, batch_count = 0, batch_vertices = 0, combined_draws = 0, combined_members = 0;
         float batch_lod = 0.f;
@@ -608,6 +616,34 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
                 static_cast<FTreeVisual*>(item.pVisual)->DrawShadowBatch(LOD, packet.shadow_ticket)) continue;
             if (static_geometry && mesh && !RCache.is_TessEnabled() &&
                 !memcmp(&RCache.xforms.m_w, &Fidentity, sizeof(Fmatrix)) && mesh->DrawShadowBatch(packet.shadow_ticket)) continue;
+            if (dedup && packet.shadow_ticket && packet.pVS)
+            {
+                using gra_item::id;
+                const bool plain = !packet.pGS && !packet.pHS && !packet.pDS && !RCache.is_TessEnabled();
+                const bool matched = plain && pass && RCache.matches_shadow_batch_pass(*pass) &&
+                    pass->vs._get() == packet.pVS && pass->ps->ps == packet.pPS && pass->state->state == packet.pState &&
+                    pass->constants._get() == packet.pCS && pass->T._get() == packet.pTextures;
+                const bool depth = matched && !iPass && packet.pState && packet.pState->ShadowBatchSafe() &&
+                    pass->ps->shadow_batch_safe && !(pass->cs && pass->cs->sh);
+                // Reflection checks USED resources only. The shared transform buffer also
+                // declares unused material/hemi variables, which do not affect these shaders.
+                const unsigned mode = depth ? gra_item::shader_mode(packet.pVS->cName.c_str()) : 0;
+                const bool candidate = mode && !item.b_hud_mode && item.pMatrix && packet.pCS &&
+                    packet.pVS->item_shadow_safe && (mode == 1) == packet.pVS->shadow_depth_cache_safe &&
+                    IsNativeShadowMatrix(RCache.xforms.c_wvp);
+                gra_item::context binding{};
+                if (candidate)
+                {
+                    binding = {packet.shadow_ticket, id(pass), id(packet.pVS->vs), id(packet.pPS),
+                        id(packet.pState), id(packet.pTextures), id(packet.pCS), id(item.pObject),
+                        id(item.pMatrix), RCache.get_CullMode(), mode};
+                }
+                const auto* previous_item = gra_item::packet;
+                gra_item::packet = candidate ? &binding : nullptr;
+                item.pVisual->Render(LOD);
+                gra_item::packet = previous_item;
+                continue;
+            }
 #endif
             item.pVisual->Render(LOD);
 		}

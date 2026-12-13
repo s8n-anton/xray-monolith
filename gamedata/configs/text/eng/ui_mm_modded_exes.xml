@@ -1523,6 +1523,12 @@
 	<string id="ui_mm_modded_exes_optimizations_r__optimize_torch_desc">
 		<text>Distant stalkers will have reduced frequency of updates</text>
 	</string>
+	<string id="ui_mm_modded_exes_optimizations_r__shadow_dedup">
+		<text>Skip duplicate item shadows</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r__shadow_dedup_desc">
+		<text>Skip the second draw when an item or piece of equipment casts the same shadow twice. Disable this option if shadows disappear or flicker.</text>
+	</string>
 	<string id="ui_mm_modded_exes_optimizations_r2_shadow_omnipart_vischeck">
 		<text>Visibility check for omnilights (r2_shadow_omnipart_vischeck)</text>
 	</string>

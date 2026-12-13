@@ -12,6 +12,7 @@
 
 #if defined(USE_DX11) && RENDER == R_R4
 #include "../xrRenderPC_R4/Dlss/DlssIntegration.h"
+#include "../../xrEngine/gra_item_shadow.h"
 #endif
 
 using namespace R_dsgraph;
@@ -382,7 +383,18 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 #if RENDER==R_R1
 		AddToRenderQueue(RGraph.mapDynamicPasses[shader_priority][iPass], item, pass);
 #else
-		AddToRenderQueue(RGraph.mapDynamicPasses[shader_priority][iPass], { 0, SSA, val_pObject, pVisual, xform, nullptr, i_mask[CDSGraphManager::fl_hud] }, pass);
+        auto& queue = RGraph.mapDynamicPasses[shader_priority][iPass];
+        AddToRenderQueue(queue, { 0, SSA, val_pObject, pVisual, xform, nullptr, i_mask[CDSGraphManager::fl_hud] }, pass);
+#if defined(USE_DX11) && RENDER == R_R4
+        // Static batching uses shadow_ticket only for static packets. Dynamic tickets
+        // identify an item pair through sorting without changing queue order or size.
+        if (gra_item::active && !shader_priority && !iPass && sh->passes.size()==1 &&
+            i_mask[fl_shmap] && !i_mask[fl_normal] && !i_mask[fl_hud] && !i_mask[fl_cam] &&
+            !sh->flags.bEmissive && !sh->flags.bDistort && !sh->flags.bWmark &&
+            !sh->flags.bStrictB2F && !sh->flags.isWater && !sh->flags.iScopeLense &&
+            (pVisual->Type==MT_SKELETON_GEOMDEF_PM || pVisual->Type==MT_SKELETON_GEOMDEF_ST))
+            queue.back().shadow_ticket = gra_item::active->ticket(dcast_IPortalTraverser(), xform, &queue, queue.size()-1);
+#endif
 #endif
 	}
 }

@@ -8,6 +8,7 @@
 
 #include "stdafx.h"
 #include "eatable_item_object.h"
+#include "../xrEngine/gra_item_shadow.h"
 
 CEatableItemObject::CEatableItemObject()
 {
@@ -135,7 +136,9 @@ void CEatableItemObject::load(IReader& packet)
 
 void CEatableItemObject::renderable_Render(IDSGraphManager* DM)
 {
+    gra_item::submission pair(DM, &CPhysicItem::XFORM(), true);
 	CPhysicItem::renderable_Render(DM);
+    pair.second = true;
 	CEatableItem::renderable_Render(DM);
 }
 

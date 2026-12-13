@@ -27,6 +27,7 @@ PAGE = filter_false(page {
 	list_bool { id = "mt_update_weapon_sounds" },
 	get_item_if_exists(list_bool { id = "r__optimize_torch" }),
 	get_item_if_exists(list_bool { id = "r2_shadow_omnipart_vischeck" }),
+	get_item_if_exists(list_bool { id = "r__shadow_dedup", def = 1 }),
 
 	line{},
 

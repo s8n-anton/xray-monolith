@@ -1005,9 +1005,10 @@ static bool static_draw_shader_safe(ID3DShaderReflection* reflection)
     return true;
 }
 
-static bool shadow_depth_shader_safe(ID3DShaderReflection* reflection)
+static bool shadow_depth_shader_safe(ID3DShaderReflection* reflection, bool item = false)
 {
     if (!static_draw_shader_safe(reflection)) return false;
+    bool wvp = false;
     D3D11_SHADER_DESC desc{};
     if (FAILED(reflection->GetDesc(&desc))) return false;
     for (UINT i = 0; i < desc.BoundResources; ++i)
@@ -1025,10 +1026,18 @@ static bool shadow_depth_shader_safe(ID3DShaderReflection* reflection)
         {
             D3D11_SHADER_VARIABLE_DESC variable{};
             if (FAILED(buffer->GetVariableByIndex(j)->GetDesc(&variable))) return false;
-            if ((variable.uFlags & D3D_SVF_USED) && xr_strcmp(variable.Name, "m_WVP")) return false;
+            if (!(variable.uFlags & D3D_SVF_USED)) continue;
+            if (!xr_strcmp(variable.Name, "m_WVP"))
+            {
+                if (item && variable.Size != 64) return false;
+                wvp = true;
+                continue;
+            }
+            if (item && !xr_strcmp(variable.Name, "sbones_array")) continue;
+            return false;
         }
     }
-    return true;
+    return !item || wvp;
 }
 
 static u32 tree_shadow_inputs(ID3DShaderReflection* reflection)
@@ -1181,6 +1190,7 @@ static HRESULT create_shader(
         svs_result->tree_shadow_inputs = 0;
         svs_result->tree_shadow_batch_safe = false;
         svs_result->shadow_depth_cache_safe = false;
+        svs_result->item_shadow_safe = false;
         ++svs_result->shadow_shader_revision;
 #endif
 #ifdef USE_DX11
@@ -1224,6 +1234,7 @@ static HRESULT create_shader(
 #ifdef USE_DX11
             svs_result->static_draw_safe = static_draw_shader_safe(pReflection);
             svs_result->shadow_depth_cache_safe = shadow_depth_shader_safe(pReflection);
+            svs_result->item_shadow_safe = shadow_depth_shader_safe(pReflection, true);
             svs_result->tree_shadow_inputs = tree_shadow_inputs(pReflection);
             svs_result->tree_shadow_batch_safe = tree_shadow_batch_safe(pReflection);
             if (strstr(file_name, "particle") && svs_result->static_draw_safe)

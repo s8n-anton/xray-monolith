@@ -1335,6 +1335,12 @@
 	<string id="ui_mm_modded_exes_optimizations_r__optimize_torch_desc">
 		<text>Дальние объекты будут реже обновляться</text>
 	</string>
+	<string id="ui_mm_modded_exes_optimizations_r__shadow_dedup">
+		<text>Пропуск повторных теней предметов</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r__shadow_dedup_desc">
+		<text>Если игра дважды рисует одну и ту же тень предмета или экипировки, движок пропускает повторную отрисовку. Отключите, если тени пропадают или мерцают.</text>
+	</string>
 	<string id="ui_mm_modded_exes_optimizations_r2_shadow_omnipart_vischeck">
 		<text>Проверка видимости для omni света (r2_shadow_omnipart_vischeck)</text>
 	</string>

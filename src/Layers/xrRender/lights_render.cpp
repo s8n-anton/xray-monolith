@@ -1,4 +1,7 @@
 #include "stdafx.h"
+#if defined(USE_DX11) && RENDER == R_R4
+#include "../xrRenderPC_R4/ShadowItemDedup.h"
+#endif
 #include "RenderDimensions.h"
 #include "../../xrEngine/xr_object.h"
 #include "FBasicVisual.h"
@@ -251,6 +254,9 @@ void CRender::render_lights(light_Package& LP)
 					if (bDeffered_Shadows || bForward_Shadows)
 					{
 						L_spot_s.push_back(L);
+#if defined(USE_DX11) && RENDER == R_R4
+                        gra_item::target_scope target_scope(3);
+#endif
 						Target->phase_smap_spot(L);
 						RCache.set_xform_world(Fidentity);
 						RCache.set_xform_view(L->X.S.view);
