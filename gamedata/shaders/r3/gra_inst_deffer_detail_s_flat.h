@@ -1,7 +1,5 @@
 #include "common.h"
 
-#include "screenspace_mvectors.h"
-
 uniform float4 		consts; // {1/quant,1/quant,diffusescale,ambient}
 //uniform float4 		array	[200] : register(c12);
 //tbuffer DetailsData
@@ -70,8 +68,9 @@ v2p_flat 	main (v_detail v)
 	O.hpos 		= Pp;
 	float3 orig		= mul		(m_WV,  normalize(norm)	);
 
-	// TAA Jitter
-	O.hpos.xy = ssfx_taa_jitter(O.hpos); 
+#ifdef SSFX_MV_LOADED
+	O.hpos.xy = ssfx_taa_jitter(O.hpos);
+#endif
 #ifdef	DT_THIN
 	if (thin <= 0)
 		O.hpos	= float4(0, 0, -1, 1);

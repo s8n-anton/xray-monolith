@@ -1,9 +1,9 @@
 #define SSFX_WIND_ISGRASS
 
 #include "common.h"
+// SSS 23.5 loads motion helpers through common.h -> gbuffer_stage.h.
+#ifdef SSFX_MV_LOADED
 #include "check_screenspace.h"
-
-#include "screenspace_mvectors.h"
 
 uniform float4 ssfx_floravariation; // Grass Int, Grass Freq, Foliage Int, Foliage Freq
 
@@ -16,20 +16,23 @@ float4 benders_setup;
 float4 exdata[61]; // Terrain Normal [xyz] & Grass alpha [w]
 #endif
 int grass_align;
+#endif
 
 float4 consts; // {1/quant,1/quant,diffusescale,ambient}
 float4 wave; // cx,cy,cz,tm
 float4 dir2D; 
 #ifdef DT_INST
 #include "dt_inst.h"
+#ifdef SSFX_MV_LOADED
 Buffer<uint4> dt_ex : register(t11); // Terrain Normal [xyz] & Grass alpha [w], one per instance
+#endif
 #else
 float4 array[61*4];
 #endif
 
 float4 wind;
 
-#ifdef SSFX_WIND
+#if defined(SSFX_MV_LOADED) && defined(SSFX_WIND)
 	#include "screenspace_wind.h"
 #endif
 
@@ -57,7 +60,9 @@ v2p_bumped 	main (v_detail v)
 	float4  m2 	= dt_row(n, 2);
 	float4  c0 	= asfloat(dt_rows[n * 4 + 3]);
 
+#ifdef SSFX_MV_LOADED
 	float4 data = asfloat(dt_ex[n]);
+#endif
 #else
 	// index
 	int 	i 	= v.misc.w;
@@ -66,7 +71,9 @@ v2p_bumped 	main (v_detail v)
 	float4  m2 	= array[i+2];
 	float4  c0 	= array[i+3];
 
+#ifdef SSFX_MV_LOADED
 	float4 data = exdata[i / 4]; // Adjust size ( 61 instead of 61*4 )
+#endif
 #endif
 
 #ifdef	DT_THIN
@@ -85,12 +92,14 @@ v2p_bumped 	main (v_detail v)
 
 	float H = P.y - m1.w; // height of vertex (scaled)
 
+#ifdef SSFX_MV_LOADED
 	// Force grass to go up
 	P.xz = P.xz - 0.5f * data.xz * H * grass_align;
 
 	float4 P_prev = 0;
+#endif
 
-#ifndef SSFX_WIND
+#if !defined(SSFX_MV_LOADED) || !defined(SSFX_WIND)
 	float dp = calc_cyclic(dot(P, wave));
 	float frac = v.misc.z * consts.x;	// fractional
 	float inten = H * dp;
@@ -105,6 +114,7 @@ v2p_bumped 	main (v_detail v)
 	P_prev = float4(P.xyz + ssfx_wind_grass(P.xyz, H, ssfx_wind_setup(), true), 1);
 #endif
 
+#ifdef SSFX_MV_LOADED
 	// INTERACTIVE GRASS - SSS Update 15.4
 	// https://www.moddb.com/mods/stalker-anomaly/addons/screen-space-shaders/
 #ifdef SSFX_INTER_GRASS
@@ -212,6 +222,19 @@ v2p_bumped 	main (v_detail v)
 	// TAA Jitter
 	if (H < 0.1f)
 		O.hpos.xy = ssfx_taa_jitter(O.hpos);
+#else
+	// Bumped grass without SSS uses a tangent frame for the normal map.
+	float3 normal = normalize(float3(result.x, max(H, 0.01f), result.y));
+	float3 tangent = normalize(float3(normal.y, -normal.x, 0));
+	float3 binormal = cross(tangent, normal);
+	float3x3 basis = mul((float3x3)m_WV, transpose(float3x3(tangent, binormal, normal)));
+	O.M1 = basis[0];
+	O.M2 = basis[1];
+	O.M3 = basis[2];
+	O.hpos = mul(m_WVP, pos);
+	O.position = float4(mul(m_WV, pos).xyz, c0.w);
+	O.tcdh.xy = v.misc.xy * consts.xy;
+#endif
 
 #ifdef	DT_THIN
 	if (thin <= 0)
@@ -219,7 +242,7 @@ v2p_bumped 	main (v_detail v)
 #endif
 
 #if defined(USE_R2_STATIC_SUN) && !defined(USE_LM_HEMI)
-	O.tcdh.w		= hemi * c_sun.x + c_sun.y;					// (,,,dir-occlusion)
+	O.tcdh.zw = float2(O.tcdh.y, c0.x);
 #endif
 
 	return O;
