@@ -667,6 +667,7 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 	b_ssfx_motion_blur = xr_new<CBlender_ssfx_motion_blur>();
 	b_ssfx_taa = xr_new<CBlender_ssfx_taa>();
 	b_ssfx_rain = xr_new<CBlender_ssfx_rain>();
+	b_ssfx_terrain = xr_new<CBlender_ssfx_terrain>();
 	b_ssfx_water_blur = xr_new<CBlender_ssfx_water_blur>();
 	b_ssfx_bloom = xr_new<CBlender_ssfx_bloom_build>();
 	b_ssfx_bloom_lens = xr_new<CBlender_ssfx_bloom_lens>();
@@ -953,7 +954,24 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		rt_ssfx_volumetric = createUnique(r2_RT_ssfx_volumetric, w / 8.0f, h / 8.0f, D3DFMT_A16B16G16R16F); // Volumetric
 		rt_ssfx_volumetric_tmp = createUnique(r2_RT_ssfx_volumetric_tmp, w / 8.0f, h / 8.0f, D3DFMT_A16B16G16R16F); // Volumetric
 		rt_ssfx_rain = createUnique(r2_RT_ssfx_rain, w / 8.0f, h / 8.0f, D3DFMT_A8R8G8B8); // Rain refraction buffer
-		rt_ssfx_water_waves = createUnique(r2_RT_ssfx_water_waves, 512, 512, D3DFMT_A8R8G8B8); // Water Waves
+        if (RImplementation.o.ssfx_core)
+        {
+            rt_ssfx_pos_special = createUnique(r2_RT_ssfx_pos_special, w, h, D3DFMT_A16B16G16R16F);
+            rt_ssfx_water_waves = createUnique(r2_RT_ssfx_water_waves, 256, 256, D3DFMT_A8R8G8B8, u32(-1));
+            rt_ssfx_water_waves_tmp = createUnique(r2_RT_ssfx_water_waves_tmp, 256, 256, D3DFMT_A8R8G8B8);
+            // Rain simulation and terrain heights are shared by both views.
+            rt_ssfx_rain_ripples_prev.create(r2_RT_ssfx_rain_ripples_prev, 512, 512, D3DFMT_G16R16F);
+            rt_ssfx_rain_ripples.create(r2_RT_ssfx_rain_ripples, 512, 512, D3DFMT_G16R16F, u32(-1));
+            if (isMain)
+            {
+                const float neutral[4] = {};
+                HW.pContext->ClearRenderTargetView(rt_ssfx_rain_ripples_prev->pRT, neutral);
+                HW.pContext->ClearRenderTargetView(rt_ssfx_rain_ripples->pRT, neutral);
+                HW.pContext->GenerateMips(rt_ssfx_rain_ripples->pTexture->get_SRView());
+            }
+            if (RImplementation.o.ssfx_terrain)
+                rt_ssfx_terrain_height.create(r2_RT_ssfx_terrain_h, 2048, 2048, D3DFMT_A8R8G8B8, u32(-1));
+        }
 
 		rt_ssfx_prevPos = createUnique(r2_RT_ssfx_prevPos, w, h, D3DFMT_A16B16G16R16F, SampleCount);
 
@@ -1014,7 +1032,10 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 	s_ssfx_volumetric_blur.create(b_ssfx_volumetric_blur, "ssfx_volumetric_blur"); // Volumetric Blur
 	
 	s_ssfx_water_ssr.create("ssfx_water_ssr"); // Water SSR
-	s_ssfx_water.create("ssfx_water"); // Water
+    if (RImplementation.o.ssfx_core)
+        s_ssfx_special_pos.create("ssfx_special_pos");
+    if (RImplementation.o.ssfx_water && !isMain)
+        s_ssfx_water.create("ssfx_water"); // Water
 	s_ssfx_water_blur.create(b_ssfx_water_blur, "ssfx_water_blur"); // Water
 
 	s_ssfx_ao.create(b_ssfx_ao, "ssfx_ao"); // SSR
@@ -1037,6 +1058,17 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 
 		u32 size = RImplementation.o.smapsize;
 		rt_smap_depth = createUnique(r2_RT_smap_depth, size, size, depth_format);
+        if (RImplementation.o.ssfx_core)
+        {
+            const char* names[] = {r2_RT_sun_smap_depth0, r2_RT_sun_smap_depth1, r2_RT_sun_smap_depth2};
+            for (int i = 0; i < 3; ++i)
+            {
+                const u32 res = ps_ssfx_sun_resolution[i] > 0 ?
+                    clampr(u32(ps_ssfx_sun_resolution[i]), 512u, 4096u) : size;
+                rt_sun_smap_depth[i].create(names[i], res, res, depth_format);
+                if (isMain) RImplementation.m_sun_frame[i] = 0;
+            }
+        }
 
 		if (RImplementation.o.dx10_minmax_sm)
 		{
@@ -1768,6 +1800,7 @@ CRenderTarget::~CRenderTarget()
 	xr_delete(b_ssfx_motion_blur); // SSS MotionBlur
 	xr_delete(b_ssfx_taa); // SSS TAA
 	xr_delete(b_ssfx_rain); // SSS Rain
+	xr_delete(b_ssfx_terrain);
 	xr_delete(b_ssfx_water_blur); // SSS Water Blur
 	xr_delete(b_ssfx_bloom); // SSS Bloom
 	xr_delete(b_ssfx_bloom_lens); // SSS Bloom Lens

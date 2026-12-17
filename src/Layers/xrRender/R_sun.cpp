@@ -124,6 +124,17 @@ void CRender::prepare_sun_cascade(u32 cascade_ind, const Fmatrix& inverse)
 	xr_vector<Fplane> cull_planes;
 	Fvector3& cull_COP = cascade.cull_COP;
 	Fmatrix& cull_xform = cascade.cull_xform;
+    // Anchor the last SSS map at the camera. Rotating the view must not
+    // translate the edge of the sunlight coverage across static receivers.
+#if RENDER == R_R4
+    const bool anchored = o.ssfx_core && cascade_ind == SE_SUN_FAR;
+#else
+    constexpr bool anchored = false;
+#endif
+    u32 resolution = o.smapsize;
+#if RENDER == R_R4
+    if (o.ssfx_core) resolution = Target->rt_sun_smap_depth[cascade_ind]->dwWidth;
+#endif
 
 	{
 		PROF_EVENT("Render Cascade: Prepass");
@@ -164,7 +175,7 @@ void CRender::prepare_sun_cascade(u32 cascade_ind, const Fmatrix& inverse)
 			light_cuboid.view_frustum_rays.clear();
 			{
 				// Initialize the first cascade rays, then each cascade will initialize rays for next one.
-				if (cascade_ind == 0 || cascade.reset_chain)
+				if (anchored || cascade_ind == 0 || cascade.reset_chain)
 				{
 					Fvector3 near_p, edge_vec;
 					for (int p = 0; p < 4; p++)
@@ -196,12 +207,13 @@ void CRender::prepare_sun_cascade(u32 cascade_ind, const Fmatrix& inverse)
 			light_top_plane.build_unit_normal(L_pos, L_dir);
 			float dist = light_top_plane.classify(Device.vCameraPosition);
 
-			float map_size = cascade.size;
+			// In anchored mode the configured far distance is a radius.
+            float map_size = anchored ? 2.f * cascade.size : cascade.size;
 			D3DXMatrixOrthoOffCenterLH((D3DXMATRIX*)&mdir_Project, -map_size * 0.5f, map_size * 0.5f, -map_size * 0.5f,
-																map_size * 0.5f, 0.1, dist + map_size);
+																map_size * 0.5f, 0.1, dist + cascade.size);
 
 			// build viewport xform
-			float view_dim = float(o.smapsize);
+			float view_dim = float(resolution);
 			Fmatrix m_viewport = {
 				view_dim / 2.f, 0.0f, 0.0f, 0.0f,
 				0.0f, -view_dim / 2.f, 0.0f, 0.0f,
@@ -230,13 +242,33 @@ void CRender::prepare_sun_cascade(u32 cascade_ind, const Fmatrix& inverse)
 
 
 			Fvector lightXZshift;
-			light_cuboid.compute_caster_model_fixed(cull_planes, lightXZshift, cascade.size, cascade.reset_chain);
-			Fvector proj_view = Device.vCameraDirection;
-			proj_view.y = 0;
-			proj_view.normalize();
-			//			lightXZshift.mad(proj_view, 20);
+			if (anchored)
+            {
+                lightXZshift.set(0.f, 0.f, 0.f);
+                // Cull against silhouettes of the current view extruded along
+                // the sun. Keep off-screen casters that can shadow visible pixels.
+                for (auto& ray : light_cuboid.view_frustum_rays)
+                    ray.P = Device.vCameraPosition;
+                for (const auto& ray : light_cuboid.view_frustum_rays)
+                {
+                    Fvector normal;
+                    normal.crossproduct(ray.D, L_dir);
+                    if (normal.square_magnitude() < EPS)
+                        continue;
+                    Fplane plane;
+                    plane.build(ray.P, normal);
+                    float side = 0.f;
+                    if (!light_cuboid.check_cull_plane_valid(plane, side, 5.f))
+                        continue;
+                    plane.n.mul(-side);
+                    plane.d = plane.d * -side - 2.f;
+                    cull_planes.push_back(plane);
+                }
+            }
+            else
+                light_cuboid.compute_caster_model_fixed(cull_planes, lightXZshift, cascade.size, cascade.reset_chain);
 
-			// Initialize rays for the next cascade
+            // Initialize rays for the next cascade
 			if (cascade_ind < m_sun_cascades.size() - 1)
 				m_sun_cascades[cascade_ind + 1].rays = light_cuboid.view_frustum_rays;
 
@@ -259,9 +291,9 @@ void CRender::prepare_sun_cascade(u32 cascade_ind, const Fmatrix& inverse)
 
 
 			// Create frustum for query
-			cull_frustum._clear();
-			for (u32 p = 0; p < cull_planes.size(); p++)
-				cull_frustum._add(cull_planes[p]);
+			if (!anchored)
+                cull_frustum._clear();
+
 
 			{
 				Fvector cam_proj = Device.vCameraPosition;
@@ -300,12 +332,17 @@ void CRender::prepare_sun_cascade(u32 cascade_ind, const Fmatrix& inverse)
 			}
 
 			cascade.xform = cull_xform;
+            // Use the final snapped matrix for all four map edges.
+            if (anchored)
+                cull_frustum.CreateFromMatrix(cull_xform, FRUSTUM_P_LRTB);
+            for (auto& plane : cull_planes)
+                cull_frustum._add(plane);
             const bool caster_frustum_fallback = cull_frustum.p_count == 0;
             if (caster_frustum_fallback)
                 cull_frustum.CreateFromMatrix(cull_xform, FRUSTUM_P_LRTB);
             PROF_TAG("Caster frustum fallback", caster_frustum_fallback);
 
-			s32 limit = o.smapsize - 1;
+			s32 limit = resolution - 1;
 			fuckingsun->X.D.minX = 0;
 			fuckingsun->X.D.maxX = limit;
 			fuckingsun->X.D.minY = 0;
@@ -325,6 +362,19 @@ void CRender::render_sun_cascade(u32 cascade_ind, const xr_vector<ISpatialShared
     auto& cascade = m_sun_cascades[cascade_ind];
     auto& cull_xform = cascade.cull_xform;
 
+#if RENDER == R_R4
+    const bool reuse = o.ssfx_core && m_sun_frame[cascade_ind] &&
+        Device.dwFrame <= m_sun_frame[cascade_ind] && ps_ssfx_sun_delay[cascade_ind] > 0;
+    if (reuse)
+    {
+        // The stencil volume and its neighbour must use the same transform as
+        // the cached depth map, even while the camera is rotating.
+        cascade.xform = m_sun_savematrix[cascade_ind];
+        fuckingsun->X.D.combine = cascade.xform;
+    }
+    else
+    {
+#endif
 	// Begin SMAP-render
     {
         PROF_EVENT("Render Cascade: SMAP traverse");
@@ -449,7 +499,16 @@ void CRender::render_sun_cascade(u32 cascade_ind, const xr_vector<ISpatialShared
             bool bForward_Shadows = cascade.GMCascade.RGraph.mapStaticPasses[1][0].size() || cascade.GMCascade.RGraph.mapDynamicPasses[1][0].size() || cascade.GMCascade.RGraph.mapStaticSorted.Sorted.size() || cascade.GMCascade.RGraph.mapDynamicSorted.Sorted.size();
             if (bDeffered_Shadows || bForward_Shadows)
             {
+#if RENDER == R_R4
+                Target->phase_smap_direct(fuckingsun, o.ssfx_core ? cascade_ind : SE_SUN_FAR);
+                if (o.ssfx_core)
+                {
+                    m_sun_frame[cascade_ind] = Device.dwFrame + u32(ps_ssfx_sun_delay[cascade_ind]);
+                    m_sun_savematrix[cascade_ind] = cull_xform;
+                }
+#else
                 Target->phase_smap_direct(fuckingsun, SE_SUN_FAR);
+#endif
                 RCache.set_xform_world(Fidentity);
                 RCache.set_xform_view(Fidentity);
                 RCache.set_xform_project(fuckingsun->X.D.combine);
@@ -477,11 +536,23 @@ void CRender::render_sun_cascade(u32 cascade_ind, const xr_vector<ISpatialShared
                     cascade.GMCascade.r_dsgraph_render_sorted();			// strict-sorted geoms
                 }
             }
+#if RENDER == R_R4
+            else if (o.ssfx_core)
+            {
+                // Empty cascades still participate in accumulation. Never project stale depth.
+                m_sun_frame[cascade_ind] = 0;
+                HW.pContext->ClearDepthStencilView(Target->rt_sun_smap_depth[cascade_ind]->pZRT,
+                    D3D_CLEAR_DEPTH, 1.f, 0);
+            }
+#endif
         }
 
         // End SMAP-render
     }	
 
+#if RENDER == R_R4
+    }
+#endif
 	// Accumulate
 	PROF_EVENT("Render Cascade: Accumulate");
 	Target->phase_accumulator();

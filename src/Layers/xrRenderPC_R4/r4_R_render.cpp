@@ -534,6 +534,25 @@ void CRender::renderGBuffer(bool clearGraph)
 		PIX_EVENT_C(DEFER_PART1_SPLIT, dx10_marker_gbuffer);
 		// level
 		Target->phase_scene_begin();
+		// pip r__svp_skip_grass drops the near-grass field on the scope pass (mostly off a zoomed cone)
+		if (Details && !(svp_pass && ps_r__svp_skip_grass))
+		{
+			// keep the grass visible set on the main drain when the SVP pass draws it second
+			extern bool g_svp_defer_detail_clear;
+			g_svp_defer_detail_clear = (!svp_pass && !clearGraph && !ps_r__svp_skip_grass);
+			if (svp_pass)
+			{
+				Fmatrix scope_transform;
+				scope_transform.mul(Device.matrices[1].mProject, Device.matrices[1].mView);
+				Details->svp_Begin(scope_transform);
+			}
+			Details->Render(static_graph != &GMBase ? &scope_frustum : nullptr, scope_ssa_scale);
+			if (svp_pass)
+				Details->svp_End();
+			g_svp_defer_detail_clear = false;
+		}
+        if (o.ssfx_core)
+            HW.pContext->CopyResource(Target->rt_Accumulator->pSurface, Target->rt_Position->pSurface);
 		if (Target == TargetMain) // pip weapon HUD only in the main view, not the scope image
 		{
 			GMBase.r_dsgraph_capture_hud();
@@ -592,23 +611,6 @@ void CRender::renderGBuffer(bool clearGraph)
             GMBase.RGraph.clear_graph<false>(GMBase.RGraph.mapStaticPasses, 0);
             GMBase.RGraph.mapLOD.clear();
         }
-		// pip r__svp_skip_grass drops the near-grass field on the scope pass (mostly off a zoomed cone)
-		if (Details && !(svp_pass && ps_r__svp_skip_grass))
-		{
-			// keep the grass visible set on the main drain when the SVP pass draws it second
-			extern bool g_svp_defer_detail_clear;
-			g_svp_defer_detail_clear = (!svp_pass && !clearGraph && !ps_r__svp_skip_grass);
-			if (svp_pass)
-			{
-				Fmatrix scope_transform;
-				scope_transform.mul(Device.matrices[1].mProject, Device.matrices[1].mView);
-				Details->svp_Begin(scope_transform);
-			}
-			Details->Render(static_graph != &GMBase ? &scope_frustum : nullptr, scope_ssa_scale);
-			if (svp_pass)
-				Details->svp_End();
-			g_svp_defer_detail_clear = false;
-		}
 		Target->phase_scene_end();
 	}
 
@@ -636,6 +638,17 @@ void CRender::renderGBuffer(bool clearGraph)
 		Target->mark_msaa_edges();
 	}
 
+    if (RImplementation.o.ssfx_core)
+    {
+        Target->phase_ssfx_special_pos();
+
+        if (RImplementation.o.ssfx_terrain && Target == TargetMain && UpdateSSFXTerrain_Textures && Target->s_ssfx_terrain)
+        {
+            UpdateSSFXTerrain_Textures = false;
+            Target->phase_ssfx_build_terrain();
+        }
+    }
+
 	//	TODO: DX10: Implement DX10 rain.
 	if (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF))
 	{
@@ -653,6 +666,9 @@ void CRender::renderGBuffer(bool clearGraph)
 				Target->Matrix_previous.mul(mm_saved_viewproj, Device.mInvView);
 				Target->Matrix_current.set(Device.mProject);
 				mm_saved_viewproj.set(Device.mFullTransform);
+                Fmatrix prev_inv;
+                prev_inv.invert(Device.dwFrame > 1 ? Device.matrices_previous[0].mView : Device.mView);
+                Target->Matrix_Prev_to_Cur.mul_43(Device.mView, prev_inv);
 			}
 			else if (svp_pass)
 			{
@@ -665,6 +681,7 @@ void CRender::renderGBuffer(bool clearGraph)
 				Target->Matrix_current.set(Device.matrices[1].mProject);
 				svp_prev_inv_view.invert(Device.matrices_previous[1].mView);
 				Target->Position_previous.set(svp_prev_inv_view.c);
+                Target->Matrix_Prev_to_Cur.mul_43(Device.matrices[1].mView, svp_prev_inv_view);
 			}
 		}
 

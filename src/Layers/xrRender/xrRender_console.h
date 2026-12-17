@@ -13,6 +13,10 @@ extern ECORE_API int ps_r_upscaler_motion;
 extern ECORE_API int ps_r_upscaler_alpha_motion;
 extern ECORE_API float ps_ssfx_fog_scattering;
 extern ECORE_API Fvector4 ps_ssfx_motionblur;
+extern ECORE_API int trees_branches_cullmode;
+extern ECORE_API int trees_trunk_alphamask;
+extern ECORE_API Fvector3 ps_ssfx_sun_resolution;
+extern ECORE_API Fvector3 ps_ssfx_sun_delay;
 extern ECORE_API Fvector4 ps_ssfx_taa;
 
 extern ECORE_API Fvector4 ps_ssfx_rain_drops_setup;

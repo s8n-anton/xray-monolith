@@ -303,6 +303,9 @@ void CEffect_Rain::UpdateItems()
 	}
 	current_items.store(desired_items, std::memory_order_relaxed);
 
+    if (items.size() > desired_items) // In case of a lower rain_max_particles
+        items.resize(desired_items);
+
 	// build source plane
 	Fplane src_plane;
 	Fvector norm = { 0.f, -1.f, 0.f };

@@ -351,9 +351,11 @@ void CRenderTarget::phase_combine()
 		phase_ssfx_ssr(); // [SSFX] - New SSR Phase
 	}
 
+    if (RImplementation.o.ssfx_core && !svp_pass)
+        phase_ssfx_rain_ripples();
 	// pip water SSR only at level 0 (the reflective water below needs it, the SSS shader discards it
 	// otherwise), always on the main
-	if (RImplementation.o.ssfx_water && ((svp_pass && ps_r__svp_skip_ssr == 0) || !Device.m_SecondViewport.IsSVPFrame()))
+	if (RImplementation.o.ssfx_water && !RImplementation.GMBase.RGraph.mapWater.empty() && ((svp_pass && ps_r__svp_skip_ssr == 0) || !Device.m_SecondViewport.IsSVPFrame()))
 	{
 		FLOAT ColorRGBA[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 		HW.pContext->ClearRenderTargetView(rt_ssfx_temp->pRT, ColorRGBA);
@@ -388,9 +390,9 @@ void CRenderTarget::phase_combine()
 	}
 
 	if (!RImplementation.o.dx10_msaa)
-		u_setrt(rt_Generic_0, 0, 0, dlss::SceneDepth());
+		u_setrt(rt_Generic_0, 0, rt_ssfx_motion_vectors, dlss::SceneDepth());
 	else
-		u_setrt(rt_Generic_0_r, 0, 0, rt_MSAADepth->pZRT);
+		u_setrt(rt_Generic_0_r, 0, rt_ssfx_motion_vectors, rt_MSAADepth->pZRT);
 
 	// Final water rendering ( All the code above can be omitted if the Water module isn't installed )
 	// pip the SSS water shader flattens the scope water (ssfx_issvp), force_water_reflect turns the
