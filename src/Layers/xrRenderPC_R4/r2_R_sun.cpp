@@ -1139,6 +1139,8 @@ void CRender::render_sun_cascade(u32 cascade_ind, const Fmatrix& inverse)
 	Fvector3 cull_COP;
 	CSector* cull_sector;
 	Fmatrix cull_xform;
+    const bool anchored = o.ssfx_core && cascade_ind == SE_SUN_FAR;
+    const u32 resolution = o.ssfx_core ? Target->rt_sun_smap_depth[cascade_ind]->dwWidth : o.smapsize;
 	{
 		FPU::m64r();
 		// Lets begin from base frustum
@@ -1193,7 +1195,7 @@ void CRender::render_sun_cascade(u32 cascade_ind, const Fmatrix& inverse)
 		t_cuboid light_cuboid;
 		{
 			// Initialize the first cascade rays, then each cascade will initialize rays for next one.
-			if (cascade_ind == 0 || m_sun_cascades[cascade_ind].reset_chain)
+			if (anchored || cascade_ind == 0 || m_sun_cascades[cascade_ind].reset_chain)
 			{
 				Fvector3 near_p, edge_vec;
 				for (int p = 0; p < 4; p++)
@@ -1225,9 +1227,9 @@ void CRender::render_sun_cascade(u32 cascade_ind, const Fmatrix& inverse)
 		light_top_plane.build_unit_normal(L_pos, L_dir);
 		float dist = light_top_plane.classify(Device.vCameraPosition);
 
-		float map_size = m_sun_cascades[cascade_ind].size;
+		float map_size = (anchored ? 2.f : 1.f) * m_sun_cascades[cascade_ind].size;
 		D3DXMatrixOrthoOffCenterLH((D3DXMATRIX*)&mdir_Project, -map_size * 0.5f, map_size * 0.5f, -map_size * 0.5f,
-		                           map_size * 0.5f, 0.1, dist + map_size);
+		                           map_size * 0.5f, 0.1, dist + m_sun_cascades[cascade_ind].size);
 
 		//////////////////////////////////////////////////////////////////////////
 
@@ -1235,7 +1237,7 @@ void CRender::render_sun_cascade(u32 cascade_ind, const Fmatrix& inverse)
 		/**/
 
 		// build viewport xform
-		float view_dim = float(RImplementation.o.smapsize);
+		float view_dim = float(resolution);
 		Fmatrix m_viewport = {
 			view_dim / 2.f, 0.0f, 0.0f, 0.0f,
 			0.0f, -view_dim / 2.f, 0.0f, 0.0f,
@@ -1268,14 +1270,33 @@ void CRender::render_sun_cascade(u32 cascade_ind, const Fmatrix& inverse)
 
 
 		Fvector lightXZshift;
-		light_cuboid.compute_caster_model_fixed(cull_planes, lightXZshift, m_sun_cascades[cascade_ind].size,
-		                                        m_sun_cascades[cascade_ind].reset_chain);
-		Fvector proj_view = Device.vCameraDirection;
-		proj_view.y = 0;
-		proj_view.normalize();
-		//			lightXZshift.mad(proj_view, 20);
+		if (anchored)
+            {
+                lightXZshift.set(0.f, 0.f, 0.f);
+                // Cull against silhouettes of the current view extruded along
+                // the sun. Keep off-screen casters that can shadow visible pixels.
+                for (auto& ray : light_cuboid.view_frustum_rays)
+                    ray.P = Device.vCameraPosition;
+                for (const auto& ray : light_cuboid.view_frustum_rays)
+                {
+                    Fvector normal;
+                    normal.crossproduct(ray.D, L_dir);
+                    if (normal.square_magnitude() < EPS)
+                        continue;
+                    Fplane plane;
+                    plane.build(ray.P, normal);
+                    float side = 0.f;
+                    if (!light_cuboid.check_cull_plane_valid(plane, side, 5.f))
+                        continue;
+                    plane.n.mul(-side);
+                    plane.d = plane.d * -side - 2.f;
+                    cull_planes.push_back(plane);
+                }
+            }
+            else
+                light_cuboid.compute_caster_model_fixed(cull_planes, lightXZshift, m_sun_cascades[cascade_ind].size, m_sun_cascades[cascade_ind].reset_chain);
 
-		// Initialize rays for the next cascade
+            // Initialize rays for the next cascade
 		if (cascade_ind < m_sun_cascades.size() - 1)
 			m_sun_cascades[cascade_ind + 1].rays = light_cuboid.view_frustum_rays;
 
@@ -1297,11 +1318,6 @@ void CRender::render_sun_cascade(u32 cascade_ind, const Fmatrix& inverse)
 		cull_xform.mul(mdir_Project, mdir_View);
 		cull_xform_inv.invert(cull_xform);
 
-
-		// Create frustum for query
-		cull_frustum._clear();
-		for (u32 p = 0; p < cull_planes.size(); p++)
-			cull_frustum._add(cull_planes[p]);
 
 		{
 			Fvector cam_proj = Device.vCameraPosition;
@@ -1340,8 +1356,13 @@ void CRender::render_sun_cascade(u32 cascade_ind, const Fmatrix& inverse)
 		}
 
 		m_sun_cascades[cascade_ind].xform = cull_xform;
+        cull_frustum._clear();
+        if (anchored || cull_planes.empty())
+            cull_frustum.CreateFromMatrix(cull_xform, FRUSTUM_P_LRTB);
+        for (auto& plane : cull_planes)
+            cull_frustum._add(plane);
 
-		s32 limit = RImplementation.o.smapsize - 1;
+		s32 limit = resolution - 1;
 		fuckingsun->X.D.minX = 0;
 		fuckingsun->X.D.maxX = limit;
 		fuckingsun->X.D.minY = 0;
@@ -1351,56 +1372,75 @@ void CRender::render_sun_cascade(u32 cascade_ind, const Fmatrix& inverse)
 		FPU::m24r();
 	}
 
-	// Begin SMAP-render
-	{
-		bool bSpecialFull = mapNormalPasses[1][0].size() || mapMatrixPasses[1][0].size() || mapSorted.size();
-		VERIFY(!bSpecialFull);
-		HOM.Disable();
-		phase = PHASE_SMAP;
-		if (RImplementation.o.Tshadows) r_pmask(true, true);
-		else r_pmask(true, false);
-		//		fuckingsun->svis.begin					();
-	}
-
-	// Fill the database
-	r_dsgraph_render_subspace(cull_sector, &cull_frustum, cull_xform, cull_COP, TRUE);
-
-	// Finalize & Cleanup
-	fuckingsun->X.D.combine = cull_xform; //*((Fmatrix*)&m_LightViewProj);
-
-	// Render shadow-map
-	//. !!! We should clip based on shrinked frustum (again)
-	{
-		bool bNormal = mapNormalPasses[0][0].size() || mapMatrixPasses[0][0].size();
-		bool bSpecial = mapNormalPasses[1][0].size() || mapMatrixPasses[1][0].size() || mapSorted.size();
-		if (bNormal || bSpecial)
+    if (o.ssfx_core && m_sun_frame[cascade_ind] && Device.dwFrame <= m_sun_frame[cascade_ind] && ps_ssfx_sun_delay[cascade_ind] > 0)
+    {
+        m_sun_cascades[cascade_ind].xform = m_sun_savematrix[cascade_ind];
+        fuckingsun->X.D.combine = m_sun_savematrix[cascade_ind];
+    }
+    else
+    {
+		// Begin SMAP-render
 		{
-			Target->phase_smap_direct(fuckingsun, SE_SUN_FAR);
-			RCache.set_xform_world(Fidentity);
-			RCache.set_xform_view(Fidentity);
-			RCache.set_xform_project(fuckingsun->X.D.combine);
-			r_dsgraph_render_graph(0);
-			if (psDeviceFlags2.test(rsGrassShadow) && cascade_ind <= ps_ssfx_grass_shadows.x)
-			{
-				Details->fade_distance = dm_fade * dm_fade * ps_ssfx_grass_shadows.y;
-				Details->Render();
-			}
-			fuckingsun->X.D.transluent = FALSE;
-			if (bSpecial)
-			{
-				fuckingsun->X.D.transluent = TRUE;
-				Target->phase_smap_direct_tsh(fuckingsun, SE_SUN_FAR);
-				r_dsgraph_render_graph(1); // normal level, secondary priority
-				r_dsgraph_render_sorted(); // strict-sorted geoms
-			}
+			bool bSpecialFull = mapNormalPasses[1][0].size() || mapMatrixPasses[1][0].size() || mapSorted.size();
+			VERIFY(!bSpecialFull);
+			HOM.Disable();
+			phase = PHASE_SMAP;
+			if (RImplementation.o.Tshadows) r_pmask(true, true);
+			else r_pmask(true, false);
+			//		fuckingsun->svis.begin					();
 		}
-	}
 
-	// End SMAP-render
-	{
-		//		fuckingsun->svis.end					();
-		r_pmask(true, false);
-	}
+		// Fill the database
+		r_dsgraph_render_subspace(cull_sector, &cull_frustum, cull_xform, cull_COP, TRUE);
+
+		// Finalize & Cleanup
+		fuckingsun->X.D.combine = cull_xform; //*((Fmatrix*)&m_LightViewProj);
+
+		// Render shadow-map
+		//. !!! We should clip based on shrinked frustum (again)
+		{
+			bool bNormal = mapNormalPasses[0][0].size() || mapMatrixPasses[0][0].size();
+			bool bSpecial = mapNormalPasses[1][0].size() || mapMatrixPasses[1][0].size() || mapSorted.size();
+			if (bNormal || bSpecial)
+			{
+				Target->phase_smap_direct(fuckingsun, o.ssfx_core ? cascade_ind : SE_SUN_FAR);
+	            if (o.ssfx_core)
+	            {
+	                m_sun_frame[cascade_ind] = Device.dwFrame + u32(ps_ssfx_sun_delay[cascade_ind]);
+	                m_sun_savematrix[cascade_ind] = cull_xform;
+	            }
+				RCache.set_xform_world(Fidentity);
+				RCache.set_xform_view(Fidentity);
+				RCache.set_xform_project(fuckingsun->X.D.combine);
+				r_dsgraph_render_graph(0);
+				if (psDeviceFlags2.test(rsGrassShadow) && cascade_ind <= ps_ssfx_grass_shadows.x)
+				{
+					Details->fade_distance = dm_fade * dm_fade * ps_ssfx_grass_shadows.y;
+					Details->Render();
+				}
+				fuckingsun->X.D.transluent = FALSE;
+				if (bSpecial)
+				{
+					fuckingsun->X.D.transluent = TRUE;
+					Target->phase_smap_direct_tsh(fuckingsun, SE_SUN_FAR);
+					r_dsgraph_render_graph(1); // normal level, secondary priority
+					r_dsgraph_render_sorted(); // strict-sorted geoms
+				}
+			}
+	        else if (o.ssfx_core)
+	        {
+	            m_sun_frame[cascade_ind] = 0;
+	            HW.pContext->ClearDepthStencilView(Target->rt_sun_smap_depth[cascade_ind]->pZRT, D3D11_CLEAR_DEPTH, 1.f, 0);
+	        }
+		}
+
+		// End SMAP-render
+		{
+			//		fuckingsun->svis.end					();
+			r_pmask(true, false);
+		}
+
+    }
 
 	// Accumulate
 	Target->phase_accumulator();

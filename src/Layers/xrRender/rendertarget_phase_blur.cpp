@@ -5,7 +5,9 @@
 
 IC bool SortLights(light* i, light* j)
 {
-	return (i->distance < j->distance&& i->sss_priority < j->sss_priority);
+    if (i->sss_priority != j->sss_priority)
+        return i->sss_priority < j->sss_priority;
+    return i->distance < j->distance;
 }
 
 void CRenderTarget::phase_blur()
@@ -531,9 +533,9 @@ void CRenderTarget::phase_ssfx_water_waves()
 	p0.set(0.0f, 0.0f);
 	p1.set(1.0f, 1.0f);
 
-	set_viewport_size(HW.pContext, 512, 512);
+	set_viewport_size(HW.pContext, 256, 256);
 
-	u_setrt(rt_ssfx_water_waves, 0, 0, NULL);
+	u_setrt(rt_ssfx_water_waves_tmp, 0, 0, NULL);
 	RCache.set_CullMode(CULL_NONE);
 	RCache.set_Stencil(FALSE);
 
@@ -550,6 +552,31 @@ void CRenderTarget::phase_ssfx_water_waves()
 	RCache.set_c("wind_setup", g_pGamePersistent->Environment().wind_anim.w, g_pGamePersistent->Environment().CurrentEnv->wind_velocity, 0, 0);
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+
+
+	//------------------
+	u_setrt(rt_ssfx_water_waves, 0, 0, NULL);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+
+	// Fill vertex buffer
+	pv = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, Offset);
+	pv->set(0, h, d_Z, d_W, C, p0.x, p1.y); pv++;
+	pv->set(0, 0, d_Z, d_W, C, p0.x, p0.y); pv++;
+	pv->set(w, h, d_Z, d_W, C, p1.x, p1.y); pv++;
+	pv->set(w, 0, d_Z, d_W, C, p1.x, p0.y); pv++;
+	RCache.Vertex.Unlock(4, g_combine->vb_stride);
+
+	// Draw COLOR
+	RCache.set_Element(s_ssfx_water_blur->E[4]);
+	RCache.set_c("wind_setup", g_pGamePersistent->Environment().wind_anim.w, g_pGamePersistent->Environment().CurrentEnv->wind_velocity, 0, 0);
+	RCache.set_Geometry(g_combine);
+	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+
+	// Generate mip-maps
+	RCache.set_RT(nullptr, 0);
+	HW.pContext->OMSetRenderTargets(0, nullptr, nullptr);
+	HW.pContext->GenerateMips(rt_ssfx_water_waves->pTexture->get_SRView());
 
 	set_viewport_size(HW.pContext, w, h);
 };
@@ -587,6 +614,7 @@ void CRenderTarget::phase_ssfx_sss()
 
 	RCache.set_c("m_current", Matrix_current);
 	RCache.set_c("m_previous", Matrix_previous);
+    RCache.set_c("m_prev_to_curr", Matrix_Prev_to_Cur);
 	RCache.set_c("ssfx_sss", ps_ssfx_sss);
 
 	RCache.set_Geometry(g_combine);
@@ -594,7 +622,7 @@ void CRenderTarget::phase_ssfx_sss()
 
 
 	// BLUR
-	u_setrt(rt_ssfx_temp, nullptr, nullptr, nullptr);
+	u_setrt(rt_ssfx_temp2, nullptr, nullptr, nullptr);
 
 	RCache.set_CullMode(CULL_NONE);
 	RCache.set_Stencil(FALSE);
@@ -617,7 +645,7 @@ void CRenderTarget::phase_ssfx_sss()
 
 
 	// BLUR
-	u_setrt(rt_ssfx_temp2, nullptr, nullptr, nullptr);
+	u_setrt(rt_ssfx_sss, nullptr, nullptr, nullptr);
 
 	RCache.set_CullMode(CULL_NONE);
 	RCache.set_Stencil(FALSE);
@@ -639,7 +667,7 @@ void CRenderTarget::phase_ssfx_sss()
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
 
-	HW.pContext->CopyResource(rt_ssfx_sss->pSurface, rt_ssfx_temp2->pSurface);
+
 
 };
 
@@ -658,7 +686,7 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
         }
     };
 
-	void* LightData;
+	void* LightData = nullptr;
 
 	//Constants
 	u32 Offset = 0;
@@ -689,8 +717,7 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 	// Draw COLOR
 	RCache.set_Element(s_ssfx_sss_ext->E[0]);
 
-	RCache.set_c("m_current", Matrix_current);
-	RCache.set_c("m_previous", Matrix_previous);
+	RCache.set_c("m_prev_to_curr", Matrix_Prev_to_Cur);
 	RCache.set_c("ssfx_sss", ps_ssfx_sss);
 	RCache.set_c("id_offset", 0);
 
@@ -701,11 +728,12 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 	}
 
 	VERIFY(Lights_Array);
+	const float FadeOut = 1.f + ps_ssfx_sss.w;
 
 	if (Lights_Array)
 	{
 		for (int slot = 0; slot < 8; slot++)
-			Lights_Array[slot].set(0, 0, 0, 0);
+			Lights_Array[slot].set(0, 0, 0, 1);
 
 		xr_vector<light*> LightsSort;
 		bool CheckPackage = true;
@@ -721,7 +749,7 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 
 				if (L->omnipart_num == 0 && L->range > 1.5f)
 				{
-					if (L->distance < 800 && L->flags.bActive)
+					if (L->distance < 800 && L->flags.bActive && L->vis.visible)
 					{
 						L->distance_lpos = Device.vCameraPosition.distance_to(L->position);
 
@@ -730,7 +758,8 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 						else
 							L->sss_priority = 1;
 
-						LightsSort.push_back(L);
+						if (L->distance_lpos <= L->range * FadeOut)
+							LightsSort.push_back(L);
 					}
 				}
 
@@ -809,7 +838,10 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 						light* L = LightsSort[x];
 
 						if (L == LightSlot[slot])
+						{
 							Remove = false;
+							break;
+						}
 					}
 				}
 				else
@@ -821,7 +853,7 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 
 				float Dist = LightSlot[slot]->distance_lpos;
 
-				if (Dist > (LightSlot[slot]->range * 2.0f))
+				if (Dist > (LightSlot[slot]->range * FadeOut))
 					Remove = true;
 
 				// Remove Light
@@ -843,7 +875,7 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 
 					// Distance Atte ( Use MaxAtte if the light range is bigger than the max sort range )
 					float MaxAtte = 1.0f - (clampr((LightSlot[slot]->distance - 780) / -100, 0.f, 1.f));
-					float Atte = 1.0f - (clampr((Dist - LightSlot[slot]->range * 1.9f) / -(LightSlot[slot]->range / 2.0f), 0.f, 1.f));
+					float Atte = 1.0f - (clampr((Dist - LightSlot[slot]->range * (FadeOut * 0.95f)) / -(LightSlot[slot]->range / FadeOut), 0.f, 1.f));
 
 					// ( Reminder ) The value is inverted ( 1.0 = Fadeout ~ 0.0 = Full Visible )
 					Lights_Array[slot].set(L_pos.x, L_pos.y, L_pos.z, std::max(MaxAtte, Atte));
@@ -893,6 +925,7 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 
 	RCache.set_c("m_current", Matrix_current);
 	RCache.set_c("m_previous", Matrix_previous);
+	RCache.set_c("m_prev_to_curr", Matrix_Prev_to_Cur);
 	RCache.set_c("id_offset", 1);
 	RCache.get_ConstantDirect(strLights, 4 * sizeof(Fvector4) * 2, 0, 0, &LightData);
 
@@ -1037,6 +1070,152 @@ void CRenderTarget::phase_ssfx_motion_blur()
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
 	HW.pContext->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
+}
+
+#endif
+
+#if RENDER == R_R4
+void CRenderTarget::phase_ssfx_special_pos()
+{
+    PIX_EVENT(phase_ssfx_special_pos);
+    u32 Offset = 0;
+    u32 C = color_rgba(0, 0, 0, 255);
+
+    float w = float(RenderScreenWidth());
+    float h = float(RenderScreenHeight());
+
+    u_setrt(rt_ssfx_pos_special, 0, 0, 0);
+
+    RCache.set_CullMode(CULL_NONE);
+    RCache.set_Stencil(FALSE);
+
+    // Fill vertex buffer
+    FVF::TL *pv = (FVF::TL *)RCache.Vertex.Lock(4, g_combine->vb_stride, Offset);
+    pv->set(0, h, EPS_S, 1.0f, C, 0.0f, 1.0f);
+    pv++;
+    pv->set(0, 0, EPS_S, 1.0f, C, 0.0f, 0.0f);
+    pv++;
+    pv->set(w, h, EPS_S, 1.0f, C, 1.0f, 1.0f);
+    pv++;
+    pv->set(w, 0, EPS_S, 1.0f, C, 1.0f, 0.0f);
+    pv++;
+    RCache.Vertex.Unlock(4, g_combine->vb_stride);
+
+    // Draw
+    RCache.set_Element(s_ssfx_special_pos->E[0]);
+    RCache.set_Geometry(g_combine);
+    RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+}
+
+
+void CRenderTarget::phase_ssfx_build_terrain()
+{
+    u32 Offset = 0;
+    Fvector2 p0, p1;
+
+    u32 C = color_rgba(255, 255, 255, 255);
+    float w = float(RenderScreenWidth());
+    float h = float(RenderScreenHeight());
+
+    p0.set(0.0f, 0.0f);
+    p1.set(1.0f, 1.0f);
+
+    set_viewport_size(HW.pContext, 2048, 2048);
+
+    // Motion Blur
+    u_setrt(rt_ssfx_terrain_height, nullptr, nullptr, nullptr);
+    RCache.set_CullMode(CULL_NONE);
+    RCache.set_Stencil(FALSE);
+
+    FVF::TL *pv = (FVF::TL *)RCache.Vertex.Lock(4, g_combine->vb_stride, Offset);
+    pv->set(0, h, EPS_S, 1.0f, C, 0.0f, 1.0f); pv++;
+    pv->set(0, 0, EPS_S, 1.0f, C, 0.0f, 0.0f); pv++;
+    pv->set(w, h, EPS_S, 1.0f, C, 1.0f, 1.0f); pv++;
+    pv->set(w, 0, EPS_S, 1.0f, C, 1.0f, 0.0f); pv++;
+    RCache.Vertex.Unlock(4, g_combine->vb_stride);
+
+    // Draw COLOR
+    RCache.set_Element(s_ssfx_terrain->E[0]);
+
+    RCache.set_Geometry(g_combine);
+    RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+
+    // Generate mip-maps
+    RCache.set_RT(nullptr, 0);
+    HW.pContext->OMSetRenderTargets(0, nullptr, nullptr);
+    HW.pContext->GenerateMips(rt_ssfx_terrain_height->pTexture->get_SRView());
+
+    set_viewport_size(HW.pContext, w, h);
+}
+
+
+void CRenderTarget::phase_ssfx_rain_ripples()
+{
+    if (!g_pGamePersistent || !g_pGamePersistent->Environment().CurrentEnv || g_pGamePersistent->Environment().CurrentEnv->rain_density < EPS_L)
+        return;
+
+    //Constants
+    u32 Offset = 0;
+    u32 C = color_rgba(0, 0, 0, 255);
+
+    float d_Z = EPS_S;
+    float d_W = 1.0f;
+    u32 w = RenderScreenWidth();
+    u32 h = RenderScreenHeight();
+
+    Fvector2 p0, p1;
+    p0.set(0.0f, 0.0f);
+    p1.set(1.0f, 1.0f);
+
+    set_viewport_size(HW.pContext, 512, 512);
+
+    FVF::TL *pv;
+    ref_rt *rt_Ripples[2] = {&rt_ssfx_rain_ripples, &rt_ssfx_rain_ripples_prev};
+
+    // Render 2 times to speed up simulation. I can't cheat more in the shader
+    for (int b = 0; b < 2; b++)
+    {
+        u_setrt(*rt_Ripples[b], 0, 0, NULL);
+        RCache.set_CullMode(CULL_NONE);
+        RCache.set_Stencil(FALSE);
+
+        // Fill vertex buffer
+        pv = (FVF::TL *)RCache.Vertex.Lock(4, g_combine->vb_stride, Offset);
+        pv->set(0, h, d_Z, d_W, C, p0.x, p1.y); pv++;
+        pv->set(0, 0, d_Z, d_W, C, p0.x, p0.y); pv++;
+        pv->set(w, h, d_Z, d_W, C, p1.x, p1.y); pv++;
+        pv->set(w, 0, d_Z, d_W, C, p1.x, p0.y); pv++;
+        RCache.Vertex.Unlock(4, g_combine->vb_stride);
+
+        // Draw COLOR
+        RCache.set_Element(s_ssfx_rain->E[2 + b]);
+        RCache.set_Geometry(g_combine);
+        RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+    }
+
+    // Build normal
+    u_setrt(rt_ssfx_rain_ripples, 0, 0, NULL);
+    RCache.set_CullMode(CULL_NONE);
+    RCache.set_Stencil(FALSE);
+
+    // Fill vertex buffer
+    pv = (FVF::TL *)RCache.Vertex.Lock(4, g_combine->vb_stride, Offset);
+    pv->set(0, h, d_Z, d_W, C, p0.x, p1.y); pv++;
+    pv->set(0, 0, d_Z, d_W, C, p0.x, p0.y); pv++;
+    pv->set(w, h, d_Z, d_W, C, p1.x, p1.y); pv++;
+    pv->set(w, 0, d_Z, d_W, C, p1.x, p0.y); pv++;
+    RCache.Vertex.Unlock(4, g_combine->vb_stride);
+
+    // Draw COLOR
+    RCache.set_Element(s_ssfx_rain->E[4]);
+    RCache.set_Geometry(g_combine);
+    RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+
+    RCache.set_RT(nullptr, 0);
+    HW.pContext->OMSetRenderTargets(0, nullptr, nullptr);
+    HW.pContext->GenerateMips(rt_ssfx_rain_ripples->pTexture->get_SRView());
+
+    set_viewport_size(HW.pContext, w, h);
 }
 
 #endif

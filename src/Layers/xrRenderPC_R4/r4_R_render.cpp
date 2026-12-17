@@ -387,10 +387,12 @@ void CRender::Render()
 		PIX_EVENT(DEFER_PART0_NO_SPLIT);
 		// level, DO NOT SPLIT
 		Target->phase_scene_begin();
+		if (Details) Details->Render();
+        if (o.ssfx_core)
+            HW.pContext->CopyResource(Target->rt_Accumulator->pSurface, Target->rt_Position->pSurface);
 		r_dsgraph_render_hud();
 		r_dsgraph_render_graph(0);
 		r_dsgraph_render_lods(true, true);
-		if (Details) Details->Render();
 		if (ps_r2_ls_flags.test(R2FLAG_TERRAIN_PREPASS)) r_dsgraph_render_landscape(1, true);
 		Target->phase_scene_end();
 	}
@@ -487,9 +489,11 @@ void CRender::Render()
 
 		// level
 		Target->phase_scene_begin();
+		if (Details) Details->Render();
+        if (o.ssfx_core)
+            HW.pContext->CopyResource(Target->rt_Accumulator->pSurface, Target->rt_Position->pSurface);
 		r_dsgraph_render_hud();
 		r_dsgraph_render_lods(true, true);
-		if (Details) Details->Render();
 		if (ps_r2_ls_flags.test(R2FLAG_TERRAIN_PREPASS)) r_dsgraph_render_landscape(1, true);
 		Target->phase_scene_end();
 	}
@@ -529,6 +533,17 @@ void CRender::Render()
 		Target->mark_msaa_edges();
 	}
 
+    if (RImplementation.o.ssfx_core)
+    {
+        Target->phase_ssfx_special_pos();
+
+        if (RImplementation.o.ssfx_terrain && UpdateSSFXTerrain_Textures && Target->s_ssfx_terrain)
+        {
+            UpdateSSFXTerrain_Textures = false;
+            Target->phase_ssfx_build_terrain();
+        }
+    }
+
 	//	TODO: DX10: Implement DX10 rain.
 	if (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF))
 	{
@@ -546,6 +561,9 @@ void CRender::Render()
 				Target->Matrix_previous.mul(mm_saved_viewproj, Device.mInvView);
 				Target->Matrix_current.set(Device.mProject);
 				mm_saved_viewproj.set(Device.mFullTransform);
+                Fmatrix prev_inv;
+                prev_inv.invert(Device.dwFrame > 1 ? Device.mView_prev : Device.mView);
+                Target->Matrix_Prev_to_Cur.mul_43(Device.mView, prev_inv);
 			}
 		}
 

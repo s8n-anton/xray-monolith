@@ -282,6 +282,8 @@ void CEffect_Rain::Render()
 	items.push_back (one);
 	}
 	}
+	else if (items.size() > desired_items)
+		items.resize(desired_items);
 
 	// build source plane
 	Fplane src_plane;

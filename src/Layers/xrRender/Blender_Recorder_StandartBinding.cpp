@@ -766,6 +766,15 @@ static class cl_near_far_plane : public R_constant_setup
 } binder_near_far_plane;
 
 // Screen Space Shaders Stuff
+extern Fvector4 ps_ssfx_flowmap_setup;
+extern Fvector4 ps_ssfx_ice;
+extern Fvector4 ps_ssfx_ice_color_close;
+extern Fvector3 ps_ssfx_ice_color_far;
+
+extern Fvector4 ps_ssfx_dev_1;
+extern Fvector4 ps_ssfx_dev_2;
+extern Fvector4 ps_ssfx_dev_3;
+
 extern Fvector4 ps_ssfx_floravariation;
 extern Fvector4 ps_ssfx_fog;
 extern Fvector4 ps_ssfx_motionblur;
@@ -1265,6 +1274,81 @@ static class ssfx_floravariation : public R_constant_setup
 	}
 }    ssfx_floravariation;
 
+static class ssfx_smap_res : public R_constant_setup
+{
+	virtual void setup(R_constant* C)
+	{
+#if defined(USE_DX11)
+		RCache.set_c(C, RImplementation.o.smapsize, 0,0,0);
+#endif
+	}
+}    ssfx_smap_res;
+
+static class ssfx_ice : public R_constant_setup
+{
+	virtual void setup(R_constant* C)
+	{
+		RCache.set_c(C, ps_ssfx_ice);
+	}
+}    ssfx_ice;
+
+static class ssfx_ice_color_close : public R_constant_setup
+{
+	virtual void setup(R_constant* C)
+	{
+		RCache.set_c(C, ps_ssfx_ice_color_close );
+	}
+}    ssfx_ice_color_close;
+
+static class ssfx_ice_color_far : public R_constant_setup
+{
+	virtual void setup(R_constant* C)
+	{
+		RCache.set_c(C, ps_ssfx_ice_color_far.x, ps_ssfx_ice_color_far.y, ps_ssfx_ice_color_far.z, 1);
+	}
+}    ssfx_ice_color_far;
+
+static class ssfx_flowmap_setup : public R_constant_setup
+{
+	virtual void setup(R_constant* C)
+	{
+		RCache.set_c(C, ps_ssfx_flowmap_setup);
+	}
+}    ssfx_flowmap_setup;
+
+
+
+static class ssfx_upscaling_setup : public R_constant_setup
+{
+    virtual void setup(R_constant* C)
+    {
+        float mode = 0.f, scale = 1.f;
+#if defined(USE_DX11)
+        if (dlss::Active() && !Device.m_SecondViewport.IsSVPFrame())
+        {
+            mode = ps_r_upscaler == 1 ? 2.f : 1.f;
+            scale = float(RenderScreenWidth()) / float(Device.dwWidth);
+        }
+#endif
+        RCache.set_c(C, mode, scale, mode > 0.f ? 0.f : ps_ssfx_taa.x, 0.f); // 0 NO - 1 FSR - 2 DLSS
+    }
+}    binder_ssfx_upscaling_setup;
+
+static class ssfx_dev_1 : public R_constant_setup
+{
+    virtual void setup(R_constant* C) { RCache.set_c(C, ps_ssfx_dev_1); }
+}    ssfx_dev_1;
+
+static class ssfx_dev_2 : public R_constant_setup
+{
+    virtual void setup(R_constant* C) { RCache.set_c(C, ps_ssfx_dev_2); }
+}    ssfx_dev_2;
+
+static class ssfx_dev_3 : public R_constant_setup
+{
+    virtual void setup(R_constant* C) { RCache.set_c(C, ps_ssfx_dev_3); }
+}    ssfx_dev_3;
+
 /* --- HDR10 parameters --- */
 extern float ps_r4_hdr10_whitepoint_nits;
 extern float ps_r4_hdr10_ui_nits;
@@ -1592,7 +1676,19 @@ void CBlender_Compile::SetMapping()
 	// PDA
 	r_Constant("pda_params", &binder_pda_params);
 
-	// Screen Space Shaders	
+	// Screen Space Shaders
+    r_Constant("ssfx_dev_1", &ssfx_dev_1);
+    r_Constant("ssfx_dev_2", &ssfx_dev_2);
+    r_Constant("ssfx_dev_3", &ssfx_dev_3);
+
+    r_Constant("ssfx_upscaling_setup", &binder_ssfx_upscaling_setup);
+
+	r_Constant("ssfx_flowmap_setup", &ssfx_flowmap_setup);
+	r_Constant("ssfx_ice", &ssfx_ice);
+	r_Constant("ssfx_ice_color_close", &ssfx_ice_color_close);
+	r_Constant("ssfx_ice_color_far", &ssfx_ice_color_far);
+	r_Constant("m_SMAP_res", &ssfx_smap_res);
+
 	r_Constant("ssfx_floravariation", &ssfx_floravariation);
 	r_Constant("ssfx_fog", &ssfx_fog);
 	r_Constant("ssfx_timedelta", &ssfx_fTimeDelta);
