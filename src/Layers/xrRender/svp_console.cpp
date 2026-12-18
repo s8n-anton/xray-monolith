@@ -6,6 +6,12 @@
 #include	"../../xrEngine/xr_ioconsole.h"
 #include	"../../xrEngine/xr_ioc_cmd.h"
 
+int gra_lens_mode = 2;
+int gra_lens_res = 1;
+int gra_lens_trees = 1;
+int gra_lens_interval = 1;
+int gra_lens_distance = 40;
+int gra_lens_lights = 32;
 int ps_r__hom_moc = 0;
 int ps_r__hom_moc_res = 1;
 int scope_svp_enabled = 0; // true PiP second viewport scope (0 off, 1 eyepiece, 2 objective)
@@ -136,6 +142,12 @@ int scope_debug = 0;
 void svp_console_init()
 {
 #if defined(USE_DX11)
+    CMD4(CCC_Integer, "r__lens_mode", &gra_lens_mode, 0, 2);
+    CMD4(CCC_Integer, "r__lens_res", &gra_lens_res, 0, 3);
+    CMD4(CCC_Integer, "r__lens_trees", &gra_lens_trees, 0, 1);
+    CMD4(CCC_Integer, "r__lens_interval", &gra_lens_interval, 1, 4);
+    CMD4(CCC_Integer, "r__lens_distance", &gra_lens_distance, 15, 80);
+    CMD4(CCC_Integer, "r__lens_lights", &gra_lens_lights, 0, 32);
     CMD4(CCC_Integer, "r__shadow_dedup", &gra_item::enabled, 0, 1);
 	// true PiP scope cvars are DX11-only, do not register them on the DX10/9/8 renderers (the backing
 	// vars keep their 0 defaults so the shared code still reads them as off)

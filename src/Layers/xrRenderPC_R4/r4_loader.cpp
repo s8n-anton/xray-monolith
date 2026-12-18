@@ -133,6 +133,8 @@ void CRender::level_Load(IReader* fs)
 
 void CRender::level_Unload()
 {
+    extern void gra_probe_reset();
+    gra_probe_reset();
 	shader_warmup_stop();
 	if (Models)
 		Models->EndLevelModelWarmup();

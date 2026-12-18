@@ -17,6 +17,8 @@
 #include "svp_camera.h"                         // pip svpCamera + the hud geometry snapshot
 #include "svp_stats.h"                          // pip per-viewport render-stats overlay
 
+#include "gra_probe.inl"
+
 static bool thermal_display_under_nvg()
 {
 	const auto optic = ReadSvpOptics();
@@ -556,6 +558,7 @@ void CRender::renderGBuffer(bool clearGraph)
 		if (Target == TargetMain) // pip weapon HUD only in the main view, not the scope image
 		{
 			GMBase.r_dsgraph_capture_hud();
+            gra_probe_update(!GMBase.RGraph.mapScopeHUDSorted.empty());
 			if (dlss::Configured()) GMBase.r_dsgraph_extract_native_ui();
 			if (dlss::Active()) GMBase.r_dsgraph_extract_native_lasers();
 			// pip snapshot HUD geometry centers before render_hud clears the lists, so the geomscan (in
