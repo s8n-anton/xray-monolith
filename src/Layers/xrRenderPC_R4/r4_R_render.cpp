@@ -6,6 +6,8 @@
 
 #include "../xrRender/QueryHelper.h"
 
+#include "gra_probe.inl"
+
 IC bool pred_sp_sort(ISpatial* _1, ISpatial* _2)
 {
 	float d1 = _1->spatial.sphere.P.distance_to_sqr(Device.vCameraPosition);
@@ -339,6 +341,7 @@ void CRender::Render()
 	else set_Recorder(NULL);
 	phase = PHASE_NORMAL;
 	render_main(Device.mFullTransform, true);
+    gra_probe_update(mapScopeHUDSorted.size()!=0);
 	set_Recorder(NULL);
 	r_pmask(true, false); // disable priority "1"
 	Device.Statistic->RenderCALC.End();

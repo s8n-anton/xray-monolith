@@ -66,7 +66,13 @@ private:
 	u32 last_lod;
 public:
 	FTreeVisual_PM(void);
-	virtual ~FTreeVisual_PM(void);
+#if defined(USE_DX11) && RENDER == R_R4
+    const FSlideWindow* probe_window() const
+    {
+        return pSWI && pSWI->count && pSWI->sw ? &pSWI->sw[pSWI->count / 2] : nullptr;
+    }
+#endif
+    virtual ~FTreeVisual_PM(void);
 
 	virtual void Render(float LOD); // LOD - Level Of Detail  [0.0f - min, 1.0f - max], Ignored
 	virtual void Load(LPCSTR N, IReader* data, u32 dwFlags);

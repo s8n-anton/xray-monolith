@@ -102,6 +102,13 @@ ShaderElement* CRender::rimp_select_sh_static(dxRender_Visual* pVisual, float cd
 	return pVisual->shader->E[id]._get();
 }
 
+extern void gra_probe_reset();
+extern float gra_probe_mix;
+static class cl_probe_mix : public R_constant_setup
+{
+    void setup(R_constant* C) override { RCache.set_c(C, gra_probe_mix, 0.f, 0.f, 0.f); }
+} binder_probe_mix;
+
 static class cl_parallax : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
@@ -525,6 +532,7 @@ void CRender::create()
 
 	// constants
 	CResourceManager* RM = dxRenderDeviceRender::Instance().Resources;
+	RM->RegisterConstantSetup("gra_probe_mix", &binder_probe_mix);
 	RM->RegisterConstantSetup("parallax", &binder_parallax);
 	RM->RegisterConstantSetup("water_intensity", &binder_water_intensity);
 	RM->RegisterConstantSetup("sun_shafts_intensity", &binder_sun_shafts_intensity);
@@ -570,6 +578,7 @@ void CRender::create()
 
 void CRender::destroy()
 {
+    gra_probe_reset();
 	shader_warmup_stop();
 	m_bMakeAsyncSS = false;
 	FluidManager.Destroy();
@@ -589,6 +598,7 @@ void CRender::destroy()
 
 void CRender::reset_begin()
 {
+    gra_probe_reset();
 	if (auto* resources = dxRenderDeviceRender::Instance().Resources)
 		resources->FinishTextureWarmup();
 	shader_warmup_stop();

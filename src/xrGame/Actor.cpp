@@ -1239,6 +1239,7 @@ void CActor::UpdateCL()
 
 			g_pGamePersistent->m_pGShaderConstants->hud_fov_params.x = pWeapon->CurrentZoomFactor();
 			g_pGamePersistent->m_pGShaderConstants->hud_fov_params.y = pWeapon->GetMinScopeZoomFactor();
+			g_pGamePersistent->m_pGShaderConstants->hud_fov_params.z = pWeapon->GetZoomType()!=0 && pWeapon->IsZoomed() ? 1.f : 0.f;
 		}
 	}
 #ifdef STATIONARYMGUN_NEW

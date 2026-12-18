@@ -1323,6 +1323,14 @@ public:
 };
 
 //-----------------------------------------------------------------------
+#if defined(USE_DX11)
+int gra_lens_mode = 2;
+int gra_lens_res = 1;
+int gra_lens_trees = 1;
+int gra_lens_interval = 1;
+int gra_lens_distance = 40;
+int gra_lens_lights = 32;
+#endif
 void xrRender_initconsole()
 {
 	CMD3(CCC_Preset, "_preset", &ps_Preset, qpreset_token);
@@ -1559,6 +1567,14 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r__nightvision", &ps_r2_nightvision, 0, 3); //For beef's nightvision shader or other stuff
 
 	CMD4(CCC_Integer, "r__fakescope", &scope_fake_enabled, 0, 1); //crookr for fake scope
+#if defined(USE_DX11)
+    CMD4(CCC_Integer, "r__lens_mode", &gra_lens_mode, 0, 2);
+    CMD4(CCC_Integer, "r__lens_res", &gra_lens_res, 0, 3);
+    CMD4(CCC_Integer, "r__lens_trees", &gra_lens_trees, 0, 1);
+    CMD4(CCC_Integer, "r__lens_interval", &gra_lens_interval, 1, 4);
+    CMD4(CCC_Integer, "r__lens_distance", &gra_lens_distance, 15, 80);
+    CMD4(CCC_Integer, "r__lens_lights", &gra_lens_lights, 0, 32);
+#endif
 	CMD4(CCC_Integer, "r__3Dfakescope", &scope_3D_fake_enabled, 0, 1); // Redotix99: for 3D Shader Based Scopes
 
 	CMD4(CCC_Integer, "r__heatvision", &ps_r2_heatvision, 0, 1); //--DSR-- HeatVision

@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "../../xrEngine/igame_persistent.h"
 
 #include "../../xrEngine/render.h"
 #include "../../xrEngine/irenderable.h"
@@ -840,7 +841,18 @@ void R_dsgraph_structure::r_dsgraph_render_ScopeSorted()  //  Redotix99: for 3D 
 
 	// Rendering
 	rmNear();
-	mapScopeHUDSorted.traverseRL(sorted_L1);
+	auto& hud=*g_pGamePersistent->m_pGShaderConstants;
+    const float zoom=hud.hud_params.x;
+    const bool passive=hud.hud_fov_params.z>0.5f;
+    if(passive) {
+        hud.hud_params.x=0.f;
+        RCache.set_Constants(static_cast<R_constant_table*>(nullptr));
+    }
+    mapScopeHUDSorted.traverseRL(sorted_L1);
+    if(passive) {
+        hud.hud_params.x=zoom;
+        RCache.set_Constants(static_cast<R_constant_table*>(nullptr));
+    }
 #if RENDER == R_R4
 	if (!dlss::Active() || dlss::UsesFsr() || ps_r2_nightvision <= 0)
 #endif
