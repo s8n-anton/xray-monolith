@@ -14,6 +14,7 @@ public:
 protected:
 	OggVorbis_File ovf;
 	IReader* wave;
+	bool wave_cached = false;
 	void attach();
 	void dettach();
 public:

@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "gra_audio.h"
 #pragma hdrstop
 
 #include "SoundRender_Target.h"
@@ -25,6 +26,7 @@ BOOL CSoundRender_Target::_initialize()
 
 void CSoundRender_Target::_destroy()
 {
+	if (wave) dettach();
 	m_pEmitter = nullptr;
 	rendering = FALSE;
 	wave = 0;
@@ -80,7 +82,7 @@ void CSoundRender_Target::attach()
 	VERIFY(0==wave);
 	VERIFY(m_pEmitter);
 	ov_callbacks ovc = {ov_read_func, ov_seek_func, ov_close_func, ov_tell_func};
-	wave = FS.r_open(m_pEmitter->source()->pname.c_str());
+	wave = gra_audio::open(*m_pEmitter->source()->pname, wave_cached);
 	R_ASSERT3(wave&&wave->length(), "Can't open wave file:", m_pEmitter->source()->pname.c_str());
 	ov_open_callbacks(wave, &ovf,NULL, 0, ovc);
 	VERIFY(0!=wave);
@@ -91,6 +93,6 @@ void CSoundRender_Target::dettach()
 	if (wave)
 	{
 		ov_clear(&ovf);
-		FS.r_close(wave);
+		gra_audio::close(wave,wave_cached);
 	}
 }
