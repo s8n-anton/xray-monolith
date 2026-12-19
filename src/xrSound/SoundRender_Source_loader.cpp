@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "gra_audio.h"
 #pragma hdrstop
 
 #include <msacm.h>
@@ -68,7 +69,8 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName)
 	// Load file into memory and parse WAV-format
 	OggVorbis_File ovf;
 	ov_callbacks ovc = {ov_read_func, ov_seek_func, ov_close_func, ov_tell_func};
-	IReader* wave = FS.r_open(pname.c_str());
+	bool wave_cached=false;
+	IReader* wave = gra_audio::open(*pname, wave_cached);
 	R_ASSERT3(wave&&wave->length(), "Can't open wave file:", pname.c_str());
 	ov_open_callbacks(wave, &ovf,NULL, 0, ovc);
 
@@ -80,7 +82,7 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName)
 	{
 		Msg("! Warning: Invalid source rate: %s", pname.c_str());
 		ov_clear(&ovf);
-		FS.r_close(wave);
+		gra_audio::close(wave,wave_cached);
 		return false;
 	}
 
@@ -152,7 +154,7 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName)
 	R_ASSERT3((m_fMaxAIDist >= 0.1f) && (m_fMaxDist >= 0.1f), "Invalid max distance.", pname.c_str());
 
 	ov_clear(&ovf);
-	FS.r_close(wave);
+	gra_audio::close(wave,wave_cached);
 
 	return true;
 }

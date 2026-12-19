@@ -6,6 +6,7 @@
 #include "SoundRender_Core.h"
 #include "SoundRender_Source.h"
 #include "SoundRender_Emitter.h"
+#include "gra_audio.inl"
 
 #include "NotificationClient.h"
 
@@ -84,6 +85,7 @@ void CSoundRender_Core::_initialize(int stage)
 	cache.initialize(psSoundCacheSizeMB * 1024, cache_bytes_per_line);
 
 	bReady = TRUE;
+	if (stage==1) gra_audio::start();
 
 	if (strstr(Core.Params, "-prefetch_sounds"))
 	{
@@ -96,6 +98,7 @@ extern xr_vector<u8> g_target_temp_data_16;
 
 void CSoundRender_Core::_clear()
 {
+	gra_audio::shutdown();
 	bReady = FALSE;
 	cache.destroy();
 	env_unload();
@@ -540,6 +543,8 @@ void CSoundRender_Core::refresh_env_library()
 }
 void CSoundRender_Core::refresh_sources()
 {
+	gra_audio::shutdown();
+	gra_audio::start();
 	for (u32 eit=0; eit<s_emitters.size(); eit++)
     	s_emitters[eit]->stop(FALSE);
 	for (const auto& kv : s_sources)
