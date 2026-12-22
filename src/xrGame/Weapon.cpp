@@ -1294,6 +1294,8 @@ void CWeapon::OnH_A_Chield()
 
 void CWeapon::OnActiveItem()
 {
+	if (H_Parent() && !ParentIsActor())
+		m_sounds.PrepareShots(IsSilencerAttached() ? "sndSilencerShot" : "sndShot");
 	//. from Activate
 	UpdateAddonsVisibility();
 	m_BriefInfo_CalcFrame = 0;

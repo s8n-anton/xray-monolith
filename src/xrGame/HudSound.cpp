@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "HudSound.h"
+#include "../xrSound/sound_preload.h"
 
 #include "pch_script.h"
 #include "script_game_object.h"
@@ -304,6 +305,22 @@ void HUD_SOUND_COLLECTION_LAYERED::UpdateAllSoundsPositions(const Fvector& P)
 		{
 			s.set_position(P);
 		}
+	}
+}
+
+void HUD_SOUND_COLLECTION_LAYERED::PrepareShots(LPCSTR alias)
+{
+	unsigned remaining = 64;
+	for (auto& layer : m_sound_items)
+	{
+		if (layer.m_alias != alias) continue;
+		for (auto& item : layer.m_sound_items)
+			for (auto& variant : item.sounds)
+			{
+				if (auto* source = variant.snd._handle())
+					sound_preload::prioritize_shot(source->file_name());
+				if (!--remaining) return;
+			}
 	}
 }
 
