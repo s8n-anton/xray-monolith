@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "sound_preload.h"
 #pragma hdrstop
 
 #include "SoundRender_Core.h"
@@ -8,6 +9,8 @@
 
 void CSoundRender_Emitter::fill_data(u8* _dest, u32 offset, u32 size)
 {
+	if (size && sound_preload::copy_pcm(*source()->pname, source()->dwBytesTotal, offset, _dest, size))
+		return;
 	/*
 		Msg				("stream: %10s - %d",*source->fname,size);
 		CopyMemory	(_dest,&source->m_buffer.front()+offset,size);

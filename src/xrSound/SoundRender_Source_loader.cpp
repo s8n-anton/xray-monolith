@@ -1,5 +1,5 @@
 #include "stdafx.h"
-#include "gra_audio.h"
+#include "sound_preload.h"
 #pragma hdrstop
 
 #include <msacm.h>
@@ -69,48 +69,67 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName)
 	// Load file into memory and parse WAV-format
 	OggVorbis_File ovf;
 	ov_callbacks ovc = {ov_read_func, ov_seek_func, ov_close_func, ov_tell_func};
-	bool wave_cached=false;
-	IReader* wave = gra_audio::open(*pname, wave_cached);
-	R_ASSERT3(wave&&wave->length(), "Can't open wave file:", pname.c_str());
-	ov_open_callbacks(wave, &ovf,NULL, 0, ovc);
-
-	vorbis_info* ovi = ov_info(&ovf, -1);
-	// verify
-	R_ASSERT3(ovi, "Invalid source info:", pname.c_str());
-
-	if (ovi->rate != 44100)
+	sound_preload::metadata header;
+	IReader* wave = nullptr;
+	bool wave_cached = false;
+	char* comment = nullptr;
+	int comment_size = 0;
+	if (sound_preload::get_metadata(*pname, header))
 	{
-		Msg("! Warning: Invalid source rate: %s", pname.c_str());
-		ov_clear(&ovf);
-		gra_audio::close(wave,wave_cached);
-		return false;
+		comment = header.comment;
+		comment_size = header.comment_size;
 	}
+	else
+	{
+		wave = sound_preload::open(*pname, wave_cached);
+		R_ASSERT3(wave&&wave->length(), "Can't open wave file:", pname.c_str());
+		ov_open_callbacks(wave, &ovf,NULL, 0, ovc);
+
+		vorbis_info* ovi = ov_info(&ovf, -1);
+		// verify
+		R_ASSERT3(ovi, "Invalid source info:", pname.c_str());
+
+		if (ovi->rate != 44100)
+		{
+			Msg("! Warning: Invalid source rate: %s", pname.c_str());
+			ov_clear(&ovf);
+			sound_preload::close(wave,wave_cached);
+			return false;
+		}
 
 #ifdef DEBUG
-    if (ovi->channels == 2)
-    {
-        Msg("stereo sound source [%s]", pname.c_str());
-    }
+	    if (ovi->channels == 2)
+	    {
+	        Msg("stereo sound source [%s]", pname.c_str());
+	    }
 #endif // #ifdef DEBUG
+
+		header.channels = ovi->channels;
+		header.bytes = u32(ov_pcm_total(&ovf, -1) * 2 * header.channels);
+		vorbis_comment* ovm = ov_comment(&ovf, -1);
+		if (ovm && ovm->comments)
+		{
+			comment = ovm->user_comments[0];
+			comment_size = ovm->comment_lengths[0];
+		}
+	}
 
 	ZeroMemory(&m_wformat, sizeof( WAVEFORMATEX ));
 
-	m_wformat.nSamplesPerSec = (ovi->rate); //44100;
+	m_wformat.nSamplesPerSec = 44100;
 	m_wformat.wFormatTag = WAVE_FORMAT_PCM;
-	m_wformat.nChannels = u16(ovi->channels);
+	m_wformat.nChannels = u16(header.channels);
 	m_wformat.wBitsPerSample = 16;
 
 	m_wformat.nBlockAlign = m_wformat.wBitsPerSample / 8 * m_wformat.nChannels;
 	m_wformat.nAvgBytesPerSec = m_wformat.nSamplesPerSec * m_wformat.nBlockAlign;
 
-	s64 pcm_total = ov_pcm_total(&ovf, -1);
-	dwBytesTotal = u32(pcm_total * m_wformat.nBlockAlign);
+	dwBytesTotal = header.bytes;
 	fTimeTotal = s_f_def_source_footer + dwBytesTotal / float(m_wformat.nAvgBytesPerSec);
 
-	vorbis_comment* ovm = ov_comment(&ovf, -1);
-	if (ovm->comments)
+	if (comment_size >= 4)
 	{
-		IReader F(ovm->user_comments[0], ovm->comment_lengths[0]);
+		IReader F(comment, comment_size);
 		u32 vers = F.r_u32();
 		if (vers == 0x0001)
 		{
@@ -153,8 +172,11 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName)
 	}
 	R_ASSERT3((m_fMaxAIDist >= 0.1f) && (m_fMaxDist >= 0.1f), "Invalid max distance.", pname.c_str());
 
-	ov_clear(&ovf);
-	gra_audio::close(wave,wave_cached);
+	if (wave)
+	{
+		ov_clear(&ovf);
+		sound_preload::close(wave,wave_cached);
+	}
 
 	return true;
 }

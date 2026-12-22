@@ -1,0 +1,14 @@
+#pragma once
+class IReader;
+namespace sound_preload {
+    struct metadata {
+        unsigned channels = 0, bytes = 0, comment_size = 0;
+        char comment[24] = {};
+    };
+    bool get_metadata(const char* path, metadata& out);
+    bool copy_pcm(const char* path, unsigned total, unsigned offset, void* dest, unsigned size);
+    void start();
+    void shutdown();
+    IReader* open(const char* path,  bool& cached);
+    void close(IReader*& reader, bool cached);
+}
