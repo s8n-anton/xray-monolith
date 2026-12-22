@@ -1333,6 +1333,10 @@ int gra_lens_lights = 32;
 #endif
 void xrRender_initconsole()
 {
+#ifdef USE_DX11
+	extern int ps_r4_sky_on_demand;
+	CMD4(CCC_Integer, "r4_sky_on_demand", &ps_r4_sky_on_demand, 0, 1);
+#endif
 	CMD3(CCC_Preset, "_preset", &ps_Preset, qpreset_token);
 
 	CMD4(CCC_Integer, "rs_skeleton_update", &psSkeletonUpdate, 2, 128);

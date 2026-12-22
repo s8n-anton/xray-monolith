@@ -50,6 +50,7 @@ public:
 class dxEnvDescriptorRender : public IEnvDescriptorRender
 {
 	friend class dxEnvDescriptorMixerRender;
+	friend class dxEnvironmentRender;
 public:
 	virtual void OnDeviceCreate(CEnvDescriptor& owner);
 	virtual void OnDeviceDestroy();
@@ -71,6 +72,10 @@ public:
 	virtual void lerp(IEnvDescriptorRender* inA, IEnvDescriptorRender* inB);
 	//private:
 public:
+#ifdef USE_DX11
+	ref_texture requested[3][2];
+	void remember_weather();
+#endif
 	STextureList sky_r_textures;
 	STextureList sky_r_textures_env;
 	STextureList clouds_r_textures;
