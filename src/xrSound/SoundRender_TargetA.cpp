@@ -225,5 +225,5 @@ void CSoundRender_TargetA::fill_block(ALuint BufferID)
 void CSoundRender_TargetA::source_changed()
 {
 	dettach();
-	attach();
+	// get_data() opens Vorbis only on a decoded cache miss.
 }

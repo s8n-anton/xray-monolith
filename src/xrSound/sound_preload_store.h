@@ -1,21 +1,25 @@
 #pragma once
+#include "sound_preload.h"
 #include <windows.h>
 #include <process.h>
-#include <atomic>
 #include <condition_variable>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <deque>
+#include <list>
 #include <cstring>
 
-namespace gra_audio {
+namespace sound_preload {
 constexpr unsigned MiB=1024u*1024u;
-constexpr unsigned max_file=24*MiB, warm_limit=240*MiB, demand_limit=128*MiB;
-constexpr size_t entry_limit=12288, queue_limit=8192;
+constexpr unsigned max_file=24*MiB, warm_limit=704*MiB, demand_limit=128*MiB;
+constexpr size_t entry_limit=12288, queue_limit=11264;
 
+constexpr unsigned pcm_limit=192*MiB;
+constexpr unsigned pcm_file_limit=8*MiB;
 struct blob {
+    metadata info;
     unsigned size;
     void* bytes;
     explicit blob(unsigned n): size(n),bytes(HeapAlloc(GetProcessHeap(),0,n)) {}
@@ -23,19 +27,28 @@ struct blob {
     blob(const blob&)=delete;
 };
 using view=std::shared_ptr<const blob>;
+// Inspect immutable OGG data on the loader, without touching X-Ray or OpenAL.
+static void inspect(blob& data);
+static view decode(const blob& data);
 struct job {
     std::string path;
     unsigned size;
     bool warm;
+    bool prepare_pcm = false;
 };
 
 // Private immutable compressed bytes. Only the loader touches the OS in this class.
 // The caller resolves the effective loose filename through X-Ray before queueing.
 class store {
-    struct item { view data; bool warm; };
+    struct item { view data; bool warm; view pcm; bool queued=false;
+        std::list<std::string>::iterator position;
+        bool failed=false; };
     std::map<std::string,item,std::less<>> files;
     std::deque<job> queue;
     std::deque<std::string> fifo;
+    std::deque<std::string> decode_queue;
+    std::list<std::string> pcm_lru;
+    unsigned pcm_used=0;
     std::mutex guard;
     std::condition_variable wake;
     HANDLE worker=nullptr;
@@ -54,6 +67,7 @@ class store {
             if(!b->bytes || !ReadFile(h,b->bytes,j.size,&n,nullptr) || n!=j.size) b.reset();
         }
         CloseHandle(h);
+        if(b && j.warm) inspect(*b);
         return b;
     }
     // Eviction runs only on the loader. Never remove the storage of a live reader.
@@ -77,8 +91,31 @@ class store {
             job j;
             {
                 std::unique_lock<std::mutex> lock(guard);
-                wake.wait(lock,[this]{return quitting || !queue.empty();});
+                wake.wait(lock,[this]{return quitting || !queue.empty() || !decode_queue.empty();});
                 if(quitting) return;
+                if(queue.empty()) {
+                    auto path=std::move(decode_queue.front());
+                    decode_queue.pop_front();
+                    auto data=files.at(path).data; // Warm entries cannot be evicted.
+                    lock.unlock();
+                    auto pcm=decode(*data);
+                    lock.lock();
+                    files.at(path).queued=false;
+                    if(!pcm) files.at(path).failed=true;
+                    if(pcm) {
+                        while(pcm->size>pcm_limit-pcm_used && !pcm_lru.empty()) {
+                            auto& old=files.at(pcm_lru.front()).pcm;
+                            pcm_used-=old->size;
+                            old.reset();
+                            pcm_lru.pop_front();
+                        }
+                        pcm_lru.push_back(path);
+                        files.at(path).position=std::prev(pcm_lru.end());
+                        pcm_used+=pcm->size;
+                        files.at(path).pcm=std::move(pcm);
+                    }
+                    continue;
+                }
                 j=std::move(queue.front()); queue.pop_front();
                 if(j.warm ? warm_used+j.size>warm_limit : !make_room(j.size)) {
                     files.erase(j.path); continue;
@@ -88,6 +125,12 @@ class store {
             std::lock_guard<std::mutex> lock(guard);
             if(quitting) return;
             if(!data) { files.erase(j.path); continue; }
+            if(data->info.bytes) {
+                if(j.prepare_pcm && data->info.bytes<=pcm_file_limit) {
+                    decode_queue.push_back(j.path);
+                    files.at(j.path).queued=true;
+                }
+            }
             files.find(j.path)->second.data=std::move(data);
             if(j.warm) warm_used+=j.size;
             else { demand_used+=j.size; fifo.push_back(j.path); }
@@ -113,6 +156,7 @@ public:
         CloseHandle(worker);
         std::lock_guard<std::mutex> lock(guard);
         worker=nullptr;
+        decode_queue.clear(); pcm_lru.clear(); pcm_used=0;
         queue.clear(); files.clear(); fifo.clear(); warm_used=demand_used=0;
     }
     ~store() { stop(); }
@@ -129,7 +173,7 @@ public:
             fifo.emplace_back(path);
         }
     }
-    bool enqueue(const char* path,unsigned size,bool warm) {
+    bool enqueue(const char* path,unsigned size,bool warm,bool prepare_pcm=false) {
         if(!path || !*path || !size || size>max_file) return false;
         {
             std::unique_lock<std::mutex> lock(guard,std::defer_lock);
@@ -137,23 +181,32 @@ public:
             if(!worker || quitting || files.size()>=entry_limit || queue.size()>=queue_limit ||
                 files.find(path)!=files.end()) return false;
             files.emplace(path,item{{},warm});
-            if(warm) queue.push_back({path,size,true});
+            if(warm) queue.push_back({path,size,true,prepare_pcm});
             else queue.push_front({path,size,false});
         }
         wake.notify_one();
         return true;
     }
-    view lookup(const char* path,unsigned size) {
+    view lookup(const char* path,unsigned size,bool pcm=false,bool request_decode=false) {
         std::unique_lock<std::mutex> lock(guard,std::try_to_lock);
         if(!lock || quitting) return {};
         const auto it=files.find(path);
-        if(it==files.end() || !it->second.data || it->second.data->size!=size) return {};
-        return it->second.data;
+        if(it==files.end()) return {};
+        auto& entry=it->second;
+        if(!entry.data) return {};
+        if(entry.data->size!=size) return {};
+        if(entry.pcm && request_decode)
+            pcm_lru.splice(pcm_lru.end(),pcm_lru,entry.position);
+        if(request_decode && !entry.pcm) {
+            if(entry.warm && entry.data->info.bytes && !entry.failed &&
+               entry.data->info.bytes<=pcm_file_limit && !entry.queued && decode_queue.size()<queue_limit) {
+                entry.queued=true;
+                decode_queue.push_front(it->first);
+                wake.notify_one();
+            }
+        }
+        return pcm ? entry.pcm : entry.data;
     }
-    void stats(unsigned& bytes,unsigned& pending) {
-        std::lock_guard<std::mutex> lock(guard);
-        bytes=warm_used+demand_used;
-        pending=unsigned(queue.size());
-    }
+
 };
 }
