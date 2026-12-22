@@ -92,6 +92,20 @@ bool copy_pcm(const char* path,unsigned total,unsigned offset,void* dest,unsigne
     return true;
 }
 
+// Only queue compressed assets already known to the loader. Never open files here.
+void prioritize_shot(const char* name) {
+    if(!name || !*name) return;
+    string_path relative,full;
+    if(std::strlen(name)+5>sizeof(relative)) return;
+    strconcat(sizeof(relative),relative,name,".ogg");
+    if(FS.exist("$level$",relative)) return;
+    FS.update_path(full,"$game_sounds$",relative);
+    const auto* desc=FS.exist(full);
+    if(desc && desc->vfs==u32(-1)) {
+        bank.lookup(desc->name,desc->size_real,true,true);
+    }
+}
+
 struct memory_reader final : IReader {
     view owner;
     explicit memory_reader(const view& data_ref)
