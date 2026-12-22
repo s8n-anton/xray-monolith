@@ -131,8 +131,10 @@ void CRender::level_Load(IReader* fs)
 	b_loaded = TRUE;
 }
 
+namespace sky_residency { void reset(); }
 void CRender::level_Unload()
 {
+	sky_residency::reset();
     extern void gra_probe_reset();
     gra_probe_reset();
 	shader_warmup_stop();

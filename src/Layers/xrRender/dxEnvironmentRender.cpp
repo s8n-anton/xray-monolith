@@ -7,6 +7,9 @@
 #include "../../Layers/xrRender/ResourceManager.h"
 
 #include "../../xrEngine/xr_efflensflare.h"
+#ifdef USE_DX11
+#include "sky_residency.inl"
+#endif
 
 // pip per-viewport sky prev: the main and SVP passes each keep their own last-frame transform, a single
 // shared one cross-contaminates the sky motion vectors (TAA tolerates it, upscaling shows the ghosting)
@@ -104,6 +107,9 @@ void dxEnvDescriptorMixerRender::Copy(IEnvDescriptorMixerRender& _in)
 {
 	dxEnvDescriptorMixerRender* other = (dxEnvDescriptorMixerRender*)&_in;
 
+#ifdef USE_DX11
+	for (int k=0;k<3;++k) for (int i=0;i<2;++i) requested[k][i]=other->requested[k][i];
+#endif
 	clouds_r_textures.assign(other->clouds_r_textures.begin(), other->clouds_r_textures.end());
 	clouds_r_textures.dwReference++;
 
@@ -126,6 +132,9 @@ particles_systems::library_interface const& dxEnvironmentRender::particles_syste
 
 void dxEnvDescriptorMixerRender::Destroy()
 {
+#ifdef USE_DX11
+	for (auto& kind:requested) for (auto& t:kind) t.destroy();
+#endif
 	sky_r_textures.clear();
 	sky_r_textures_env.clear();
 	clouds_r_textures.clear();
@@ -133,6 +142,9 @@ void dxEnvDescriptorMixerRender::Destroy()
 
 void dxEnvDescriptorMixerRender::Clear()
 {
+#ifdef USE_DX11
+	for (auto& kind:requested) for (auto& t:kind) t.destroy();
+#endif
 	std::pair<u32, ref_texture> zero = mk_pair(u32(0), ref_texture(0));
 	sky_r_textures.clear();
 	sky_r_textures.push_back(zero);
@@ -167,6 +179,9 @@ void dxEnvDescriptorMixerRender::lerp(IEnvDescriptorRender* inA, IEnvDescriptorR
 	clouds_r_textures.clear();
 	clouds_r_textures.push_back(mk_pair(0, pA->clouds_texture));
 	clouds_r_textures.push_back(mk_pair(1, pB->clouds_texture));
+#ifdef USE_DX11
+	remember_weather();
+#endif
 }
 
 void dxEnvDescriptorRender::OnDeviceCreate(CEnvDescriptor& owner)
@@ -176,34 +191,55 @@ void dxEnvDescriptorRender::OnDeviceCreate(CEnvDescriptor& owner)
 
 	if (owner.sky_texture_name.size())
 	{
+#ifdef USE_DX11
+		sky_residency::create(sky_texture,owner.sky_texture_name.c_str());
+#else
 		sky_texture.create(owner.sky_texture_name.c_str());
+#endif
 		if (g_pGamePersistent->Environment().m_paused)
 		{
 			mixRen.sky_r_textures.clear();
 			mixRen.sky_r_textures.push_back(mk_pair(0, sky_texture));
 			mixRen.sky_r_textures.push_back(mk_pair(1, sky_texture));
+#ifdef USE_DX11
+			mixRen.requested[0][0]=mixRen.requested[0][1]=sky_texture;
+#endif
 		}
 	}
 
 	if (owner.sky_texture_env_name.size())
 	{
+#ifdef USE_DX11
+		sky_residency::create(sky_texture_env,owner.sky_texture_env_name.c_str());
+#else
 		sky_texture_env.create(owner.sky_texture_env_name.c_str());
+#endif
 		if (g_pGamePersistent->Environment().m_paused)
 		{
 			mixRen.sky_r_textures_env.clear();
 			mixRen.sky_r_textures_env.push_back(mk_pair(0, sky_texture_env));
 			mixRen.sky_r_textures_env.push_back(mk_pair(1, sky_texture_env));
+#ifdef USE_DX11
+			mixRen.requested[1][0]=mixRen.requested[1][1]=sky_texture_env;
+#endif
 		}
 	}
 
 	if (owner.clouds_texture_name.size())
 	{
+#ifdef USE_DX11
+		sky_residency::create(clouds_texture,owner.clouds_texture_name.c_str());
+#else
 		clouds_texture.create(owner.clouds_texture_name.c_str());
+#endif
 		if (g_pGamePersistent->Environment().m_paused)
 		{
 			mixRen.clouds_r_textures.clear();
 			mixRen.clouds_r_textures.push_back(mk_pair(0, clouds_texture));
 			mixRen.clouds_r_textures.push_back(mk_pair(1, clouds_texture));
+#ifdef USE_DX11
+			mixRen.requested[2][0]=mixRen.requested[2][1]=clouds_texture;
+#endif
 		}
 	}
 }
@@ -226,6 +262,24 @@ void dxEnvironmentRender::OnFrame(CEnvironment& env)
 	PROF_EVENT("EnvironmentRender::OnFrame");
 	dxEnvDescriptorMixerRender& mixRen = *(dxEnvDescriptorMixerRender*)&*env.CurrentEnv->m_pDescriptorMixer;
 
+#ifdef USE_DX11
+	const u32 now=Device.dwTimeContinual;
+	sky_residency::resolve(mixRen,now);
+	if (sky_residency::have_pair && env.CurrentWeather && env.Current[1]) {
+		auto& weather=*env.CurrentWeather;
+		auto it=std::find(weather.begin(),weather.end(),env.Current[1]);
+		if (it!=weather.end()) {
+			if (++it==weather.end()) it=weather.begin();
+			if (*it) {
+				auto& next=static_cast<dxEnvDescriptorRender&>(*(*it)->m_pDescriptor);
+				sky_residency::request(next.sky_texture,now,false);
+				sky_residency::request(next.sky_texture_env,now,false);
+				sky_residency::request(next.clouds_texture,now,false);
+			}
+		}
+	}
+	sky_residency::sweep(now);
+#endif
 	if (::Render->get_generation() == IRender_interface::GENERATION_R2)
 	{
 		//. very very ugly hack
@@ -279,6 +333,9 @@ void dxEnvironmentRender::OnLoad()
 
 void dxEnvironmentRender::OnUnload()
 {
+#ifdef USE_DX11
+	sky_residency::clear();
+#endif
 	tonemap = 0;
 }
 
@@ -422,6 +479,9 @@ void dxEnvironmentRender::OnDeviceCreate()
 
 void dxEnvironmentRender::OnDeviceDestroy()
 {
+#ifdef USE_DX11
+	sky_residency::clear();
+#endif
 	tsky0->surface_set(NULL);
 	tsky1->surface_set(NULL);
 
