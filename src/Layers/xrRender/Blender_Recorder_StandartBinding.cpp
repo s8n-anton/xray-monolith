@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "sky_blend.h"
 #pragma hdrstop
 
 #pragma warning(push)
@@ -649,7 +650,7 @@ class cl_amb_color : public R_constant_setup
 		if (marker != Device.dwFrame)
 		{
 			CEnvDescriptorMixer& desc = *g_pGamePersistent->Environment().CurrentEnv;
-			result.set(desc.ambient.x, desc.ambient.y, desc.ambient.z, desc.weight);
+			result.set(desc.ambient.x, desc.ambient.y, desc.ambient.z, sky_texture_weight(desc.weight));
 		}
 		RCache.set_c(C, result);
 	}

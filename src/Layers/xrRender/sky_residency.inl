@@ -22,6 +22,7 @@ static xr_task_group jobs;
 static ref_texture shown[3][2];
 static bool enabled=false;
 static bool have_pair=false;
+static blend_state blend;
 static constexpr unsigned max_active=24;
 
 static void create(ref_texture& dest, LPCSTR name) {
@@ -64,14 +65,18 @@ static bool request(const ref_texture& t,u32 now,bool immediate) {
     return false;
 }
 
-static void resolve(dxEnvDescriptorMixerRender& mix, u32 now) {
+static void resolve(dxEnvDescriptorMixerRender& mix, u32 now, float weight) {
     if (!enabled || mix.sky_r_textures.size()<2 || mix.sky_r_textures_env.size()<2 ||
-        mix.clouds_r_textures.size()<2 || !mix.requested[0][0] || !mix.requested[0][1]) return;
+        mix.clouds_r_textures.size()<2 || !mix.requested[0][0] || !mix.requested[0][1]) {
+        blend.holding=false;
+        return;
+    }
     bool ready=true;
     for (auto& kind:mix.requested)
         for (auto& t:kind)
             ready &= request(t,now,!have_pair);
     if (!ready && !have_pair) return;
+    blend.publish(ready, weight);
     STextureList* lists[]={&mix.sky_r_textures,&mix.sky_r_textures_env,&mix.clouds_r_textures};
     for (int k=0;k<3;++k) {
         for (int i=0;i<2;++i) {
@@ -99,6 +104,7 @@ void reset() {
     jobs.wait();
     for (auto& kind:shown) for (auto& t:kind) t.destroy();
     have_pair=false;
+    blend = {};
     for (auto& item:active) item->texture->Unload();
     active.clear();
 }
@@ -108,6 +114,10 @@ static void clear() {
     catalog.clear();
     enabled=false;
 }
+}
+
+float sky_texture_weight(float weather_weight) {
+    return sky_residency::blend.value(weather_weight);
 }
 
 void dxEnvDescriptorMixerRender::remember_weather() {

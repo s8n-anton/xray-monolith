@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "../xrRender/sky_blend.h"
 #include "../xrRender/svp_constants.h"
 #include "../xrRender/FBasicVisual.h" // pip dxRender_Visual (GetTexture/Render) for draw_scope
 #include "../xrRender/SkeletonX.h" // pip lens bone latch compensation for the skinned lens draws
@@ -297,7 +298,7 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind, u32 el
         float strength = 0.f;
         if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
         {
-            sky_mix = g_pGamePersistent->Environment().CurrentEnv->weight;
+            sky_mix = sky_texture_weight(g_pGamePersistent->Environment().CurrentEnv->weight);
             strength = ps_r__svp_optical_glass;
         }
         RCache.set_c("svp_ocular_glass", strength * glass.reflections, sky_mix,
