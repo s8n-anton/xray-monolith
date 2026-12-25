@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "dxEnvironmentRender.h"
+#include "sky_blend.h"
 
 #include "dxRenderDeviceRender.h"
 
@@ -249,18 +250,13 @@ void dxEnvironmentRender::OnFrame(CEnvironment& env)
 
 #ifdef USE_DX11
 	const u32 now=Device.dwTimeContinual;
-	sky_residency::resolve(mixRen,now);
+	sky_residency::resolve(mixRen,now,env.CurrentEnv->weight);
 	if (sky_residency::have_pair && env.CurrentWeather && env.Current[1]) {
-		auto& weather=*env.CurrentWeather;
-		auto it=std::find(weather.begin(),weather.end(),env.Current[1]);
-		if (it!=weather.end()) {
-			if (++it==weather.end()) it=weather.begin();
-			if (*it) {
-				auto& next=static_cast<dxEnvDescriptorRender&>(*(*it)->m_pDescriptor);
-				sky_residency::request(next.sky_texture,now,false);
-				sky_residency::request(next.sky_texture_env,now,false);
-				sky_residency::request(next.clouds_texture,now,false);
-			}
+		if (auto* desc = sky_residency::next_weather(*env.CurrentWeather, env.Current[1])) {
+			auto& next=static_cast<dxEnvDescriptorRender&>(*desc->m_pDescriptor);
+			sky_residency::request(next.sky_texture,now,false);
+			sky_residency::request(next.sky_texture_env,now,false);
+			sky_residency::request(next.clouds_texture,now,false);
 		}
 	}
 	sky_residency::sweep(now);
@@ -352,7 +348,7 @@ void dxEnvironmentRender::RenderSky(CEnvironment& env, bool OnlyMV)
 
 	u32 i_offset, v_offset;
 	u32 C = color_rgba(iFloor(env.CurrentEnv->sky_color.x * 255.f), iFloor(env.CurrentEnv->sky_color.y * 255.f),
-	                   iFloor(env.CurrentEnv->sky_color.z * 255.f), iFloor(env.CurrentEnv->weight * 255.f));
+	                   iFloor(env.CurrentEnv->sky_color.z * 255.f), iFloor(sky_texture_weight(env.CurrentEnv->weight) * 255.f));
 
 	// Fill index buffer
 	u16* pib = RCache.Index.Lock(20 * 3, i_offset);
