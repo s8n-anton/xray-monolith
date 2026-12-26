@@ -120,7 +120,7 @@ void CLevel::g_sv_Spawn(CSE_Abstract* E)
             const char* old=npc_spawn_section;
             ~SpawnContext() { npc_spawn_section=old; }
         } restore;
-        auto* owner=E->ID_Parent!=u16(-1) ? Objects.net_Find(E->ID_Parent) : nullptr;
+        auto* owner=E->ID_Parent!=u16(-1) ? smart_cast<CGameObject*>(Objects.net_Find(E->ID_Parent)) : nullptr;
         npc_spawn_section=owner && owner->cast_stalker() ? *E->s_name : nullptr;
         O=Objects.Create(*E->s_name);
     }
