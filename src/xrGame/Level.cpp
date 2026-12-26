@@ -1,4 +1,6 @@
 #include "pch_script.h"
+#include "sound_collection_storage.h"
+#include "../xrEngine/optic_loading.h"
 #include "xrEngine/FDemoRecord.h"
 #include "xrEngine/FDemoPlay.h"
 #include "xrEngine/Environment.h"
@@ -553,6 +555,7 @@ void CLevel::ProcessPrefetchEvents(void* args)
                 if (not_prefetched)
                 {
                     if (spawn_antifreeze_debug) Msg("[ProcessPrefetchEvents] Prefetching model '%s' for spawn event", model.c_str());
+                    optic_loading::optic_context scope(E.parent_id,model.c_str());
                     ::Render->models_PrefetchOne(model.c_str(), false);
 
                     {
@@ -992,7 +995,6 @@ void CLevel::OnFrame()
 		ClientReceive();
 		Device.Statistic->netClient1.End();
 	}
-	
 	ProcessGameEvents();
 #ifdef SPAWN_ANTIFREEZE
 	ProcessSpawnEvents();
@@ -1164,12 +1166,13 @@ void CLevel::script_gc()
 		PROF_EVENT("CLevel::script_gc");
 		lua_gc(ai().script_engine().lua(), LUA_GCSTEP, psLUA_GCSTEP);
 	}
-	
 }
 
 // demonized: bind LuaGC call to be available in device.cpp
 bool CLevel::Load(u32 dwNum)
 {
+    sound_collection_storage().reserve_collections(1024);
+    sound_collection_storage().prewarm_file_index();
     inherited::Load(dwNum);
     Msg("Device.LuaGC bind");
     Device.LuaGC.bind(&CLevel::LuaGC);

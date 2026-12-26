@@ -127,6 +127,14 @@ void CInventory::Clear()
 	InvalidateState();
 }
 
+void CWeapon::QueueOpticHud(const shared_str& section)
+{
+    if (!::Render || !section.size() || !pSettings->line_exist(section,"hud")) return;
+    const auto hud = pSettings->r_string(section,"hud");
+    if (!hud || !*hud || !pSettings->section_exist(hud) || !pSettings->line_exist(hud,"item_visual")) return;
+    ::Render->models_QueueHudWarmup(pSettings->r_string(hud,"item_visual"));
+}
+
 void CInventory::Take(CGameObject* pObj, bool bNotActivate, bool strict_placement)
 {
 	CInventoryItem* pIItem = smart_cast<CInventoryItem*>(pObj);
@@ -143,6 +151,10 @@ void CInventory::Take(CGameObject* pObj, bool bNotActivate, bool strict_placemen
 	Level().RemoveObject_From_4CrPr(pObj);
 
 	m_all.push_back(pIItem);
+    if (g_actor && smart_cast<CActor*>(m_pOwner)==g_actor) {
+        if (pObj->cast_addon_scope()) CWeapon::QueueOpticHud(pObj->cNameSect());
+        else if (auto* weapon=pObj->cast_weapon()) weapon->QueueMountedOptic();
+    }
 
 	if (!strict_placement)
 		pIItem->m_ItemCurrPlace.type = eItemPlaceUndefined;
@@ -386,6 +398,8 @@ bool CInventory::Slot(u16 slot_id, PIItem pIItem, bool bNotActivate, bool strict
 	if (const auto* actor = smart_cast<CActor*>(m_pOwner);
 		actor && actor == g_actor && ::Render)
 	{
+        if (const auto* weapon = smart_cast<CWeapon*>(pIItem))
+            weapon->QueueMountedOptic();
 		if (const auto* hud_item = smart_cast<CHudItem*>(pIItem))
 		{
 			const auto& section = hud_item->HudSection();

@@ -1,4 +1,5 @@
 #include "pch_script.h"
+thread_local const char* npc_spawn_section=nullptr;
 #include "xrServer_Objects_ALife_All.h"
 #include "level.h"
 #include "game_cl_base.h"
@@ -113,7 +114,17 @@ void CLevel::g_sv_Spawn(CSE_Abstract* E)
 
 	// Client spawn
 	//	T.Start		();
-	CObject* O = Objects.Create(*E->s_name);
+	CObject* O;
+    {
+        // Load() runs before the client item has an inventory parent.
+        struct SpawnContext {
+            const char* old=npc_spawn_section;
+            ~SpawnContext() { npc_spawn_section=old; }
+        } restore;
+        auto* owner=E->ID_Parent!=u16(-1) ? Objects.net_Find(E->ID_Parent) : nullptr;
+        npc_spawn_section=owner && owner->cast_stalker() ? *E->s_name : nullptr;
+        O=Objects.Create(*E->s_name);
+    }
 	// Msg				("--spawn--CREATE: %f ms",1000.f*T.GetAsync());
 
 	//	T.Start		();

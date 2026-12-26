@@ -573,6 +573,16 @@ void CUIMainIngameWnd::AnimateContacts(bool b_snd)
 
 void CUIMainIngameWnd::SetPickUpItem(CInventoryItem* PickUpItem)
 {
+    if (PickUpItem && PickUpItem!=m_pPickUpItem) {
+        auto& item=PickUpItem->object();
+        if (auto* weapon=item.cast_weapon()) {
+            if (weapon->IsScopeAttached()) {
+                weapon->QueueMountedOptic();
+            }
+        } else if (item.cast_addon_scope()) {
+            CWeapon::QueueOpticHud(item.cNameSect());
+        }
+    }
 	m_pPickUpItem = PickUpItem;
 };
 

@@ -10,12 +10,12 @@ struct HUD_SOUND_ITEM
 	                      ref_sound& hud_snd,
 	                      int type = sg_SourceType,
 	                      float* volume = NULL,
-	                      float* delay = NULL);
+	                      float* delay = NULL, shared_str* deferred = nullptr);
 
 	static void LoadSound(LPCSTR section,
 	                      LPCSTR line,
 	                      HUD_SOUND_ITEM& hud_snd,
-	                      int type = sg_SourceType);
+	                      int type = sg_SourceType, bool defer = false);
 
 	static void DestroySound(HUD_SOUND_ITEM& hud_snd);
 
@@ -50,6 +50,8 @@ struct HUD_SOUND_ITEM
 	struct SSnd
 	{
 		ref_sound snd;
+        shared_str pending;
+        void EnsureCreated(int type);
 		float delay; //задержка перед проигрыванием
 		float volume; //громкость
 	};
@@ -57,7 +59,7 @@ struct HUD_SOUND_ITEM
 	shared_str m_alias;
 	SSnd* m_activeSnd;
 	bool m_b_exclusive;
-	int m_type;
+	int m_type = sg_SourceType;
 	xr_vector<SSnd> sounds;
 
 	bool operator ==(LPCSTR alias) const
@@ -79,7 +81,7 @@ public:
 
 	void StopSound(LPCSTR alias);
 
-	void LoadSound(LPCSTR section, LPCSTR line, LPCSTR alias, bool exclusive = false, int type = sg_SourceType);
+	void LoadSound(LPCSTR section, LPCSTR line, LPCSTR alias, bool exclusive = false, int type = sg_SourceType, bool defer = false);
 
 	void SetPosition(LPCSTR alias, const Fvector& pos);
 	void StopAllSounds();
@@ -91,6 +93,7 @@ class HUD_SOUND_COLLECTION_LAYERED
 	xr_vector<HUD_SOUND_COLLECTION> m_sound_items;
 public:
 	~HUD_SOUND_COLLECTION_LAYERED();
+	bool deferVariants = false;
 	void PrepareShots(LPCSTR alias);
 	HUD_SOUND_ITEM* FindSoundItem(LPCSTR alias, bool b_assert);
 	void PlaySound(LPCSTR alias, const Fvector& position, const CObject* parent, bool hud_mode, bool looped = false,
