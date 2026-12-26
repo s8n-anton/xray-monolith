@@ -214,6 +214,23 @@ void CRender::Render()
 
 	const SvpOpticFrame optic_frame(Device.true_pip_on && scope_svp_enabled != 0);
 
+	// Late in precache, after most of the level's allocations. No weapon or ADS required.
+	if (TargetMain && Target == TargetMain && !Device.true_pip_on)
+	{
+		if (svpWarmPending && TargetSVP)
+			CheckWarmSVP();
+		if (Device.dwPrecacheFrame && Device.dwPrecacheFrame <= 5 && load_screen_renderer.b_registered &&
+			Device.true_pip_supported && scope_svp_enabled && !TargetSVP)
+		{
+			static u32 lastAttempt = 0;
+			if (!lastAttempt || Device.dwFrame - lastAttempt > Device.dwPrecacheTotal)
+			{
+				lastAttempt = Device.dwFrame;
+				EnsureTargetSVP(true);
+			}
+		}
+	}
+
 	// pip svp render-stats frame boundary, self-gates to nothing when r__svp_stats is 0
 	svp_stats::frame_begin();
 	svp_stats::section_begin(svp_stats::SEC_FRAME);
@@ -237,7 +254,6 @@ void CRender::Render()
 
 	//******* Main calc - DEFERRER RENDERER
 	phase = PHASE_NORMAL;
-	
 	/*if (RImplementation.o.ssfx_core) // SSS23: DEPRECATED
 	{
 		// HUD Masking rendering
@@ -356,6 +372,7 @@ void CRender::Render()
 		discard_svp_replay(GMBase, Details);
 		svp = false;
 	}
+	if (svp) RememberOpticalSVP();
 	static SvpViewportHistory viewportHistory;
 	if (viewportHistory.Advance(svp, Device.dwFrame, requestedRoute, viewport.svp_optic_epoch, newTarget))
 		reset_svp_history(TargetSVP);

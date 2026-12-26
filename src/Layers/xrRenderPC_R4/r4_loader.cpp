@@ -134,6 +134,7 @@ void CRender::level_Load(IReader* fs)
 namespace sky_residency { void reset(); }
 void CRender::level_Unload()
 {
+	SaveOpticalSVP();
 	sky_residency::reset();
     extern void gra_probe_reset();
     gra_probe_reset();

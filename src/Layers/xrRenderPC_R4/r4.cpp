@@ -547,7 +547,8 @@ void CRender::create()
 
 	Target = xr_new<CRenderTarget>(); // Main target
 	TargetMain = Target;
-	TargetSVP = nullptr; // created lazily on first SVP use
+	TargetSVP = nullptr;
+	svpWarmPending = false;
 
 	Models = xr_new<CModelPool>();
 	PSLibrary.OnCreate();
@@ -576,7 +577,7 @@ void CRender::destroy()
 	xr_delete(Models);
 	xr_delete(Target);
 	TargetMain = nullptr;
-	xr_delete(TargetSVP); // pip: only non-null if an SVP pass ran
+	xr_delete(TargetSVP);
 	PSLibrary.OnDestroy();
 	Device.seqFrame.Remove(this);
 	Device.ModelDefferClear = nullptr;
@@ -597,7 +598,8 @@ void CRender::reset_begin()
 
 	xr_delete(Target);
 	TargetMain = nullptr;
-	xr_delete(TargetSVP); // pip: drop the SVP target across vid_restart, re-lazy-alloc after reset
+	xr_delete(TargetSVP);
+	svpWarmPending = false;
 	HWOCC.occq_destroy();
 	svp_stats::release(); // pip release the stats queries before ResizeBuffers, re-lazy-alloc on next enabled frame
 }
@@ -636,7 +638,6 @@ void CRender::reset_end()
 void CRender::OnFrame()
 {
 	PROF_EVENT("CRender::OnFrame()");
-	
 	Models->DeleteQueue();
 	Models->PumpWarmTextures();
 
@@ -1469,7 +1470,6 @@ void CRender::shader_compile_options(ShaderCompileOptions& options, int m_skinni
 	char (&c_ssao)[32] = options.c_ssao;
 	char (&c_sun_quality)[32] = options.c_sun_quality;
 	char (&c_smaa_quality)[32] = options.c_smaa_quality;
-	
 	// SSS preprocessor stuff
 	char (&c_ssfx_sss_dir_quality)[32] = options.c_ssfx_sss_dir_quality;
 	char (&c_ssfx_sss_omni_quality)[32] = options.c_ssfx_sss_omni_quality;
@@ -1909,7 +1909,6 @@ void CRender::shader_compile_options(ShaderCompileOptions& options, int m_skinni
 		defines[def_it].Definition = "1";
 		def_it++;
 	}
-	
 	/////////////////////////////////////////////
 
 
@@ -1941,7 +1940,6 @@ void CRender::shader_compile_options(ShaderCompileOptions& options, int m_skinni
 	}
 	sh_name[len] = '0' + char(o.dx10_minmax_sm != 0);
 	++len;
-	
 	if (ps_ssfx_rain_1.w > 0)
 	{
 		xr_sprintf(c_rain_quality, "%d", u8(ps_ssfx_rain_1.w));

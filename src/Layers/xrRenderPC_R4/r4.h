@@ -117,10 +117,8 @@ public:
 
 		u32 forcegloss : 1;
 		u32 forceskinw : 1;
-		
 		// HDR10
 		u32 dx11_hdr10 : 1;
-		
 		float forcegloss_v;
 	} o;
 
@@ -178,7 +176,12 @@ public:
 
 	CRenderTarget* Target; // Render-target (currently active, set by SetActive)
 	CRenderTarget* TargetMain; // full-screen main viewport
-	CRenderTarget* TargetSVP; // second viewport (square) for true PiP, created lazily on first SVP use
+	CRenderTarget* TargetSVP; // single target shared by precache and live PiP
+	bool svpWarmPending = false;
+	u32 svpBudgetPoll = 0;
+	void CheckWarmSVP();
+	void RememberOpticalSVP();
+	void SaveOpticalSVP();
 
 	CLight_DB Lights;
 	SMAP_Allocator LP_smap_pool;
@@ -286,7 +289,6 @@ public:
 		//--DSR-- HeatVision_end
 		CopyMemory(o_hemi_cube, LT.get_hemi_cube(), CROS_impl::NUM_FACES*sizeof(float));
 	}
-	
 	IC void apply_lmaterial()
 	{
 		RCache.bus_object.apply_static();
@@ -364,7 +366,7 @@ public:
 	virtual IRender_Sector* detectSector(const Fvector& P);
 	virtual IRender_Target* getTarget();
 	void SetMatrices(Fmatrix view, Fmatrix projection, Fmatrix projection_hud);
-	bool EnsureTargetSVP(); // Returns true when a new target was allocated.
+	bool EnsureTargetSVP(bool precache = false); // Returns true when a new target was allocated.
 
 	// Main
 	virtual void flush();
@@ -415,7 +417,6 @@ public:
 	void models_QueueHudWarmup(LPCSTR name) override;
 	virtual void models_Clear(BOOL b_complete);
 	virtual bool models_Exists(LPCSTR name);
-	
 	// anglobes: Sun Values
 	virtual Fvector GetSunPosition()
 	{
