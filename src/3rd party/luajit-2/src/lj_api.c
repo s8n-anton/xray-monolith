@@ -1161,13 +1161,18 @@ LUA_API int lua_gc(lua_State *L, int what, int data)
     res = (int)(g->gc.total & 0x3ff);
     break;
   case LUA_GCSTEP: {
+    extern int parallel_gc_expired(void);
+    unsigned slice_steps = 0;
     MSize a = (MSize)data << 10;
     g->gc.threshold = (a <= g->gc.total) ? (g->gc.total - a) : 0;
     while (g->gc.total >= g->gc.threshold)
       if (lj_gc_step(L) > 0) {
 	res = 1;
 	break;
-      }
+        /* Only the engine's parallel worker arms a deadline. Finish each VM
+         step, leaving its threshold and debt intact for the next step. */
+      if (!(++slice_steps & 7u) && parallel_gc_expired()) break;
+    }
     break;
   }
   case LUA_GCSETPAUSE:

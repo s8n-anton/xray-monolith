@@ -1,4 +1,9 @@
 #include "stdafx.h"
+#include <chrono>
+static thread_local long long gc_worker_deadline=0;
+extern "C" int parallel_gc_expired() {
+    return gc_worker_deadline && std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()>=gc_worker_deadline;
+}
 #include "EngineThreading.h"
 #include "CustomHUD.h"
 #include "IGame_Persistent.h"
@@ -87,7 +92,6 @@ void XRay::Engine::CalculateBonesThread()
 				if (distSq > 62500.f)//250 m
 					continue;
 			}
-				
 			spatial->spatial_updatesector();
 
             if
@@ -124,7 +128,6 @@ int psLua_ParallelGC_CallAmount = 25;
 void XRay::Engine::GameThread()
 {
 	PROF_THREAD("Secondary Task 2")
-		
 	// we has granted permission to execute
 	if (g_hud)
 	{
@@ -168,6 +171,13 @@ void XRay::Engine::GameThread()
     {
         PROF_THREAD("Lua GC worker");
         PROF_EVENT("seqLuaGC");
+        // Limit optional work across the whole render window. A single atomic
+        // phase is not interruptible. The next frame continues the same cycle.
+        struct Slice {
+            long long saved=gc_worker_deadline;
+            ~Slice(){ gc_worker_deadline=saved; }
+        } slice;
+        gc_worker_deadline=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()+2000000;
         // Do at least once
         do
         {
@@ -178,6 +188,9 @@ void XRay::Engine::GameThread()
                 break;
             }
 
+            if (std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()>=gc_worker_deadline) {
+                break;
+            }
         } while (Device.isRendering && Device.LuaGCCount < psLua_ParallelGC_CallAmount);
     };
     if (psLua_ParallelGC && Device.LuaGC)
