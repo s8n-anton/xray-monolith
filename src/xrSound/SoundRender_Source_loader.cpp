@@ -56,7 +56,9 @@ void CSoundRender_Source::decompress(u32 line, OggVorbis_File* ovf)
 	// seek
 	u32 cur_pos = u32(ov_pcm_tell(ovf));
 	if (cur_pos != buf_offs)
-		ov_pcm_seek(ovf, buf_offs);
+		{
+			ov_pcm_seek(ovf, buf_offs);
+		}
 
 	// decompress
 	i_decompress_fr(ovf, dest, left);
@@ -76,14 +78,22 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName)
 	int comment_size = 0;
 	if (sound_preload::get_metadata(*pname, header))
 	{
+		if (header.comment_size==u32(-1))
+		{
+			return false;
+		}
 		comment = header.comment;
 		comment_size = header.comment_size;
 	}
 	else
 	{
-		wave = sound_preload::open(*pname, wave_cached);
+		{
+			wave = sound_preload::open(*pname, wave_cached);
+		}
 		R_ASSERT3(wave&&wave->length(), "Can't open wave file:", pname.c_str());
-		ov_open_callbacks(wave, &ovf,NULL, 0, ovc);
+		{
+			ov_open_callbacks(wave, &ovf,NULL, 0, ovc);
+		}
 
 		vorbis_info* ovi = ov_info(&ovf, -1);
 		// verify
@@ -92,6 +102,12 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName)
 		if (ovi->rate != 44100)
 		{
 			Msg("! Warning: Invalid source rate: %s", pname.c_str());
+			if (ov_streams(&ovf)==1)
+			{
+				sound_preload::metadata rejected{};
+				rejected.comment_size=u32(-1);
+				sound_preload::remember_metadata(*pname,rejected);
+			}
 			ov_clear(&ovf);
 			sound_preload::close(wave,wave_cached);
 			return false;
@@ -174,6 +190,13 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName)
 
 	if (wave)
 	{
+		// Mirror inspect(): only reuse a single, supported 44.1 kHz stream.
+		if (ov_streams(&ovf)==1 && comment_size>=0 && (!comment_size || comment_size>=4))
+		{
+			header.comment_size = (std::min)(unsigned(comment_size),unsigned(sizeof(header.comment)));
+			if (header.comment_size) std::memcpy(header.comment,comment,header.comment_size);
+			sound_preload::remember_metadata(*pname,header);
+		}
 		ov_clear(&ovf);
 		sound_preload::close(wave,wave_cached);
 	}
