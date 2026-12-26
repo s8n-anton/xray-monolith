@@ -50,6 +50,7 @@ private:
     bool empty() const { return !!m_functor.lua_state(); }
 
 public:
+    lua_State* callback_state() const { return m_functor.lua_state(); }
     CScriptCallbackEx() {}
     virtual ~CScriptCallbackEx() {}
 
