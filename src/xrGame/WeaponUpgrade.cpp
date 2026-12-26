@@ -145,6 +145,13 @@ bool CWeapon::install_upgrade_disp(LPCSTR section, bool test)
 
 bool CWeapon::install_upgrade_hud(LPCSTR section, bool test)
 {
+	// Most upgrades have no HUD fields. Do not materialize an entire HUD
+	// visual merely to pass unused references to process_if_exists.
+	if (!pSettings->line_exist(section, "inertion_tendto_speed") &&
+		!pSettings->line_exist(section, "inertion_tendto_aim_speed"))
+	{
+		return false;
+	}
 	if (!HudItemData())
 		return false;
 
