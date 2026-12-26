@@ -17,8 +17,9 @@ void InitHudSoundSettings()
 }
 
 void HUD_SOUND_ITEM::LoadSound(LPCSTR section, LPCSTR line,
-                               HUD_SOUND_ITEM& hud_snd, int type)
+                               HUD_SOUND_ITEM& hud_snd, int type, bool defer)
 {
+    hud_snd.m_type=type;
 	hud_snd.m_activeSnd = NULL;
 	hud_snd.sounds.clear();
 
@@ -30,7 +31,7 @@ void HUD_SOUND_ITEM::LoadSound(LPCSTR section, LPCSTR line,
 		hud_snd.sounds.push_back(SSnd());
 		SSnd& s = hud_snd.sounds.back();
 
-		LoadSound(section, sound_line, s.snd, type, &s.volume, &s.delay);
+		LoadSound(section, sound_line, s.snd, type, &s.volume, &s.delay, defer ? &s.pending : nullptr);
 		xr_sprintf(sound_line, "%s%d", line, ++k);
 	} //while
 }
@@ -40,7 +41,7 @@ void HUD_SOUND_ITEM::LoadSound(LPCSTR section,
                                ref_sound& snd,
                                int type,
                                float* volume,
-                               float* delay)
+                               float* delay, shared_str* deferred)
 {
 	LPCSTR str = pSettings->r_string(section, line);
 	string256 buf_str;
@@ -49,7 +50,9 @@ void HUD_SOUND_ITEM::LoadSound(LPCSTR section,
 	R_ASSERT(count);
 
 	_GetItem(str, 0, buf_str);
-	snd.create(buf_str, st_Effect, type);
+    if (deferred && *buf_str) {
+        *deferred=buf_str;
+    } else snd.create(buf_str, st_Effect, type);
 
 
 	if (volume != NULL)
@@ -75,11 +78,18 @@ void HUD_SOUND_ITEM::LoadSound(LPCSTR section,
 	}
 }
 
+void HUD_SOUND_ITEM::SSnd::EnsureCreated(int type)
+{
+    if (!pending.size()) return;
+    snd.create(*pending,st_Effect,type);
+    pending=nullptr;
+}
+
 void HUD_SOUND_ITEM::DestroySound(HUD_SOUND_ITEM& hud_snd)
 {
 	xr_vector<SSnd>::iterator it = hud_snd.sounds.begin();
 	for (; it != hud_snd.sounds.end(); ++it)
-		(*it).snd.destroy();
+		if (!it->pending.size()) it->snd.destroy();
 	hud_snd.sounds.clear();
 
 	hud_snd.m_activeSnd = NULL;
@@ -118,6 +128,7 @@ void HUD_SOUND_ITEM::PlaySound(HUD_SOUND_ITEM& hud_snd,
 	//-Alundaio
 
 	hud_snd.m_activeSnd = &hud_snd.sounds[index];
+	hud_snd.m_activeSnd->EnsureCreated(hud_snd.m_type);
 
 	const float delay = hud_snd.m_activeSnd->delay * delay_mult;
 
@@ -231,12 +242,12 @@ void HUD_SOUND_COLLECTION::StopAllSounds()
 	}
 }
 
-void HUD_SOUND_COLLECTION::LoadSound(LPCSTR section, LPCSTR line, LPCSTR alias, bool exclusive, int type)
+void HUD_SOUND_COLLECTION::LoadSound(LPCSTR section, LPCSTR line, LPCSTR alias, bool exclusive, int type, bool defer)
 {
 	R_ASSERT(NULL==FindSoundItem(alias, false));
 	m_sound_items.resize(m_sound_items.size() + 1);
 	HUD_SOUND_ITEM& snd_item = m_sound_items.back();
-	HUD_SOUND_ITEM::LoadSound(section, line, snd_item, type);
+	HUD_SOUND_ITEM::LoadSound(section, line, snd_item, type, defer);
 	snd_item.m_alias = alias;
 	snd_item.m_b_exclusive = exclusive;
 	snd_item.m_type = type;
@@ -317,7 +328,8 @@ void HUD_SOUND_COLLECTION_LAYERED::PrepareShots(LPCSTR alias)
 		for (auto& item : layer.m_sound_items)
 			for (auto& variant : item.sounds)
 			{
-				if (auto* source = variant.snd._handle())
+				if (variant.pending.size()) sound_preload::prioritize_shot(*variant.pending);
+				else if (auto* source = variant.snd._handle())
 					sound_preload::prioritize_shot(source->file_name());
 				if (!--remaining) return;
 			}
@@ -459,7 +471,7 @@ void HUD_SOUND_COLLECTION_LAYERED::LoadSound(CInifile const* ini, LPCSTR section
 		{
 			m_sound_items.resize(m_sound_items.size() + 1);
 			HUD_SOUND_COLLECTION& snd_item = m_sound_items.back();
-			snd_item.LoadSound(buf_str, sound_line, alias, exclusive, type);
+			snd_item.LoadSound(buf_str, sound_line, alias, exclusive, type, deferVariants);
 			snd_item.m_alias = alias;
 			xr_sprintf(sound_line, "snd_%d_layer", ++k);
 		}
@@ -468,7 +480,7 @@ void HUD_SOUND_COLLECTION_LAYERED::LoadSound(CInifile const* ini, LPCSTR section
 	{
 		m_sound_items.resize(m_sound_items.size() + 1);
 		HUD_SOUND_COLLECTION& snd_item = m_sound_items.back();
-		snd_item.LoadSound(section, line, alias, exclusive, type);
+		snd_item.LoadSound(section, line, alias, exclusive, type, deferVariants);
 		snd_item.m_alias = alias;
 	}
 }

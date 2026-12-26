@@ -1,4 +1,5 @@
 #include "pch_script.h"
+extern thread_local const char* npc_spawn_section;
 
 #include "WeaponMagazined.h"
 #include "actor.h"
@@ -99,6 +100,12 @@ bool CWeaponMagazined::WeaponSoundExist(LPCSTR section, LPCSTR sound_name)
 
 void CWeaponMagazined::Load(LPCSTR section)
 {
+    struct LoadPolicy {
+        HUD_SOUND_COLLECTION_LAYERED& sounds;
+        bool old;
+        ~LoadPolicy() { sounds.deferVariants=old; }
+    } policy{m_sounds,m_sounds.deferVariants};
+    m_sounds.deferVariants=npc_spawn_section && !xr_strcmp(section,npc_spawn_section);
 	inherited::Load(section);
 
 	// Sounds
@@ -173,7 +180,6 @@ void CWeaponMagazined::Load(LPCSTR section)
 			m_sounds.LoadSound(section, "snd_silncer_shot_misfire", "sndSilencerShotMisfire", false, m_eSoundShot);
 		if (WeaponSoundExist(section, "snd_silncer_shot_misfire_actor"))
 			m_sounds.LoadSound(section, "snd_silncer_shot_misfire_actor", "sndSilencerShotMisfireActor", false, m_eSoundShot);
-		
 	}
 
 	m_iBaseDispersionedBulletsCount = READ_IF_EXISTS(pSettings, r_u8, section, "base_dispersioned_bullets_count", 0);
@@ -1248,7 +1254,6 @@ bool CWeaponMagazined::TryPlayAnimBore()
 		PlayHUDMotion("anm_bore_empty", TRUE, this, GetState());
 		return true;
 	}
-	
 	return inherited::TryPlayAnimBore();
 }
 
@@ -1384,6 +1389,7 @@ bool CWeaponMagazined::Attach(PIItem pIItem, bool b_send_event)
 		m_flagsAddOnState |= CSE_ALifeItemWeapon::eWeaponAddonScope;
 		if (m_modular_attachments) {
 			LoadScopeKoeffs();
+            if (ParentIsActor()) QueueMountedOptic();
 			m_scopeItem = xr_new<CAnonHudItem>();
 			m_scopeItem->Load(pIItem->object().cNameSect().c_str());
 			if (g_player_hud->attached_item(0) && g_player_hud->attached_item(0)->m_parent_hud_item == this) {
@@ -1767,7 +1773,6 @@ void CWeaponMagazined::OnMotionMark(u32 state, const motion_marks& M)
             m_needReload = false; // Verdatim, fix for anm_reload_misfire with motion marks causing reloads
 			return;
 		}
-		
 		if (bHasBulletsToHide && xr_strcmp(M.name.c_str(),"lmg_reload")==0)
 		{
 			u8 ammo_type = m_ammoType;

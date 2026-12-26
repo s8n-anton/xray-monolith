@@ -317,6 +317,12 @@ public:
 		return m_sGrenadeLauncherName;
 	}
 
+    void QueueMountedOptic() const
+    {
+        if (m_modular_attachments && m_cur_scope < m_scopes.size() && IsScopeAttached())
+            QueueOpticHud(m_scopes[m_cur_scope]);
+    }
+    static void QueueOpticHud(const shared_str& section);
 	const shared_str GetScopeName() const
 	{
 		if (m_scopes.size() < 1)
@@ -348,7 +354,6 @@ public:
 	{
 		m_flagsAddOnState = st;
 	} //dont use!!! for buy menu only!!!
-	
 protected:
 	//ñîñòîÿíèå ïîäêëþ÷åííûõ àääîíîâ
 	u8 m_flagsAddOnState;
@@ -1090,12 +1095,10 @@ public:
 	};
 	virtual void SetHitImpulse(float val) { fHitImpulse = val; };
 	virtual void SetFireDistance(float val) { fireDistance = val; };
-	
 	IC u8 GetZoomType() const
 	{
 		return m_zoomtype;
 	}
-	
 protected:
 	u32 m_ef_main_weapon_type;
 	u32 m_ef_weapon_type;
@@ -1173,6 +1176,5 @@ public:
 	{
 		return cNameSect();
 	};
-    
     float SDS_Radius(bool alt = false);
 };
