@@ -76,11 +76,20 @@ private:
 	xr_map<xr_string, xr_vector<u8>> m_warm_motion_reads;
 	xr_unordered_set<xr_string> m_warm_motion_attempts;
 	void WarmMotionFiles(const xr_vector<xr_string>& names, size_t& bytes_left);
+	xr_deque<xr_string> m_learned_texture_requests;
+	struct LearnedTexture { ref_texture texture; u64 charge; };
+	xr_vector<LearnedTexture> m_learned_textures;
+    xr_deque<LearnedTexture> m_hud_resident;
+    xr_deque<xr_string> m_dds_pages;
+    u64 m_hud_budget = 0;
+	u64 m_learned_texture_bytes = 0;
+	u64 m_learned_budget = 0;
 	xr_deque<xr_string> m_world_texture_requests;
 	xr_deque<xr_string> m_hud_texture_requests;
 	xr_vector<ref_texture> m_warm_textures;
 	u64 m_world_texture_bytes = 0;
 	u64 m_hud_texture_bytes = 0;
+	bool m_loot_checked = false;
 	u64 m_warm_vram_headroom = 0;
 	u32 m_warm_vram_next_poll = 0;
 

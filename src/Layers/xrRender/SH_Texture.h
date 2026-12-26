@@ -1,6 +1,7 @@
 #ifndef SH_TEXTURE_H
 #define SH_TEXTURE_H
 #pragma once
+#include <atomic>
 
 #include "../../xrCore/xr_resource.h"
 
@@ -41,6 +42,7 @@ public:
 
 	void Preload();
 	#if defined(USE_DX11)
+	std::atomic<bool> deferredOptic{false};
 	void Load(bool staging = true);
 #else
 	void Load();

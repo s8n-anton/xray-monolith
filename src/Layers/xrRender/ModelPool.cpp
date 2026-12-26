@@ -2,6 +2,10 @@
 #pragma hdrstop
 
 #include "ModelPool.h"
+#include "texture_history.h"
+#if defined(USE_DX11) && !defined(_EDITOR)
+#include "warm_io.h"
+#endif
 #if defined(USE_DX11) && !defined(_EDITOR)
 #include "dxRenderDeviceRender.h"
 #include "ResourceManager.h"
@@ -39,8 +43,8 @@ constexpr size_t model_manifest_entries = 256;
 constexpr size_t model_manifest_bytes = model_manifest_entries * sizeof(string_path);
 constexpr size_t model_warm_bytes = 32 * 1024 * 1024;
 constexpr size_t model_warm_files = 64;
-constexpr size_t hud_warm_bytes = 16 * 1024 * 1024;
-constexpr size_t hud_warm_files = 16;
+constexpr size_t hud_warm_bytes = 32 * 1024 * 1024;
+constexpr size_t hud_warm_files = 48;
 
 bool is_model_manifest_entry(const xr_string& name)
 {
@@ -51,6 +55,20 @@ bool is_model_manifest_entry(const xr_string& name)
 }
 #if defined(USE_DX11)
 constexpr size_t warm_texture_mib = 1024 * 1024;
+constexpr u64 learned_reserve = 384ull * warm_texture_mib;
+constexpr u64 learned_limit(u64 freeBytes, u64 held)
+{
+	// DXGI already includes resident textures. Add back our estimated charge once.
+	if (freeBytes <= learned_reserve) return 0;
+	const u64 share = (freeBytes - learned_reserve + held) / 4;
+	return share < 384ull * warm_texture_mib ? share : 384ull * warm_texture_mib;
+}
+constexpr u64 hud_limit(u64 headroom, u64 held)
+{
+    if (headroom <= learned_reserve) return 0;
+    const u64 share=(headroom-learned_reserve+held)/3;
+    return (std::min)(share, u64(192)*warm_texture_mib);
+}
 constexpr size_t world_texture_queue_limit = 384;
 constexpr size_t hud_texture_queue_limit = 96;
 
@@ -183,6 +201,12 @@ void CModelPool::BeginLevelModelWarmup()
 #if defined(USE_DX11)
 	m_hud_texture_requests.emplace_back("ui\\ui_pda2");
 	m_hud_texture_requests.emplace_back("ui\\ui_pda_battery");
+	texture_history::begin(level_key,m_learned_texture_requests);
+    // Warm mapped DDS pages separately. Keep the texture residency budget intact.
+    for (const auto& key : m_learned_texture_requests) {
+        if (key.compare(0,4,"wpn\\")==0 && m_dds_pages.size()<64)
+            m_dds_pages.push_back(key);
+    }
 	m_warm_vram_next_poll = Device.dwTimeGlobal;
 #endif
 	xrSRWLockGuard lock(m_warm_lock);
@@ -210,21 +234,30 @@ void CModelPool::EndLevelModelWarmup()
 		m_stop_warming.store(false, std::memory_order_relaxed);
 	}
 #if defined(USE_DX11)
-	if (!m_warm_textures.empty() || m_warm_manifest[0])
+	texture_history::finish();
+	m_learned_texture_requests.clear();
+	m_learned_texture_bytes = 0;
+	if (!m_warm_textures.empty() || !m_learned_textures.empty() || m_warm_manifest[0])
 	{
 		if (auto* resources = dxRenderDeviceRender::Instance().Resources)
 			resources->FinishTextureWarmup();
 	}
 	m_warm_textures.clear();
+	m_learned_textures.clear();
+    m_hud_resident.clear();
+    m_dds_pages.clear();
+    m_hud_budget=0;
+	m_learned_budget = 0;
+	m_warm_vram_next_poll = 0;
 	m_world_texture_bytes = 0;
 	m_hud_texture_bytes = 0;
 	m_warm_vram_headroom = 0;
+	m_loot_checked = false;
 #endif
 
 	xrSRWLockGuard lock(m_warm_lock);
 	if (m_warm_manifest[0] && !m_warm_observed.empty())
 	{
-		const size_t observed_count = m_warm_observed.size();
 		for (const auto& old : m_warm_candidates)
 		{
 			if (m_warm_observed.size() >= model_manifest_entries)
@@ -242,7 +275,6 @@ void CModelPool::EndLevelModelWarmup()
 			FS.w_close(manifest);
 			FS.file_rename(temp, m_warm_manifest);
 		}
-		Msg("* GRA model warmup: recorded %zu model loads", observed_count);
 	}
 
 	m_warm_manifest[0] = 0;
@@ -279,7 +311,9 @@ void CModelPool::QueueHudModelWarmup(LPCSTR requested)
 		m_hud_warm_requested.size() < hud_warm_files &&
 		m_hud_warm_requested.insert(name).second)
 	{
-		m_hud_warm_requests.push_back(std::move(name));
+		if (name.find("attachments\\scopes\\")!=xr_string::npos)
+            m_hud_warm_requests.push_front(std::move(name));
+        else m_hud_warm_requests.push_back(std::move(name));
 		SetEvent(m_warm_event);
 	}
 }
@@ -296,11 +330,12 @@ void CModelPool::WarmModelFiles(void* context)
 	size_t world_index = 0;
 #if defined(USE_DX11)
 	size_t motion_bytes_left = motion_warm_bytes;
+    warm_io::page_budget pages;
 #endif
 	while (!models.m_stop_warming.load(std::memory_order_relaxed))
 	{
 		xr_string name;
-		bool hud = false;
+		bool hud = false, page_request = false;
 		{
 			xrSRWLockGuard lock(models.m_warm_lock);
 			if (!models.m_hud_warm_requests.empty())
@@ -309,12 +344,23 @@ void CModelPool::WarmModelFiles(void* context)
 				models.m_hud_warm_requests.pop_front();
 				hud = true;
 			}
+#if defined(USE_DX11)
+            else if (!models.m_dds_pages.empty() && pages.remaining) {
+                name=std::move(models.m_dds_pages.front());
+                models.m_dds_pages.pop_front();
+                page_request=true;
+            }
+#endif
 			else if (world_index < models.m_warm_candidates.size() && world_warmed < model_warm_files)
 				name = models.m_warm_candidates[world_index++];
 		}
+#if defined(USE_DX11)
+        if (page_request) { pages.prefetch(name); continue; }
+#endif
 		if (name.empty())
 		{
-			if (WaitForSingleObject(models.m_warm_event, INFINITE) != WAIT_OBJECT_0)
+            const DWORD wake=WaitForSingleObject(models.m_warm_event, 500);
+            if (wake!=WAIT_TIMEOUT && wake!=WAIT_OBJECT_0)
 				break;
 			continue;
 		}
@@ -354,7 +400,14 @@ void CModelPool::WarmModelFiles(void* context)
 #if defined(USE_DX11)
 		xr_vector<xr_string> textures;
 		xr_vector<xr_string> motions;
-		collect_model_dependencies(bytes.data(), bytes.size(), textures, motions);
+        // A world manifest entry must not reintroduce speculative inventory texture loads.
+        if (hud || (name.find("\\wpn_addon_world_models\\wpn_scope_")==xr_string::npos &&
+                    name.find("\\wpn_upgrade\\wpn_scope_")==xr_string::npos))
+            collect_model_dependencies(bytes.data(), bytes.size(), textures, motions);
+        if(hud)
+            std::stable_partition(textures.begin(),textures.end(),[](const xr_string& key){
+                return key.find("scope_reticles")!=xr_string::npos;
+            });
 #endif
 		{
 			xrSRWLockGuard lock(models.m_warm_lock);
@@ -367,7 +420,9 @@ void CModelPool::WarmModelFiles(void* context)
 			{
 				if (requests.size() >= limit)
 					break;
-				requests.push_back(std::move(texture));
+                if (hud && texture.find("scope_reticles")!=xr_string::npos)
+                    requests.push_front(std::move(texture));
+                else requests.push_back(std::move(texture));
 			}
 #endif
 		}
@@ -375,8 +430,6 @@ void CModelPool::WarmModelFiles(void* context)
 		models.WarmMotionFiles(motions, motion_bytes_left);
 #endif
 	}
-	if (world_warmed || hud_warmed)
-		Msg("* GRA model warmup: read %zu world and %zu HUD models", world_warmed, hud_warmed);
 }
 
 #if defined(USE_DX11)
@@ -432,10 +485,12 @@ void CModelPool::PumpTextureQueue(xr_deque<xr_string>& requests, u64& used, u64 
 {
 	// Submit a small batch to the existing texture worker pool.
 	auto* resources = dxRenderDeviceRender::Instance().Resources;
-	constexpr u64 minimum_reserve = 128 * warm_texture_mib;
-	for (unsigned i = 0; i < 2; ++i)
+	const bool learned = &requests == &m_learned_texture_requests;
+    const bool hud = &requests == &m_hud_texture_requests;
+	const u64 minimum_reserve = (learned || &requests==&m_hud_texture_requests) ? learned_reserve : 128 * warm_texture_mib;
+	for (unsigned i = 0; i < (learned ? 1u : 2u); ++i)
 	{
-		if (m_warm_vram_headroom <= minimum_reserve || used >= budget)
+		if (m_warm_vram_headroom <= minimum_reserve || used > budget || (!hud && used==budget))
 			break;
 
 		xr_string name;
@@ -454,19 +509,40 @@ void CModelPool::PumpTextureQueue(xr_deque<xr_string>& requests, u64& used, u64 
 		string_path dds;
 		if (!FS.exist(dds, "$game_textures$", name.c_str(), ".dds"))
 			continue;
+		string_path alternate;
+		if (learned && (FS.exist(alternate,"$game_textures$",name.c_str(),".ogm") ||
+			FS.exist(alternate,"$game_textures$",name.c_str(),".avi") ||
+			FS.exist(alternate,"$game_textures$",name.c_str(),".seq") ||
+			FS.exist(alternate,"$game_textures$",name.c_str(),".gif"))) continue;
 		const int size = FS.file_length(dds);
 		if (size <= 0)
 			continue;
 		const u64 charge = 2 * u64(size);
+        if (hud && charge<=budget && charge>budget-used && !m_hud_resident.empty()) {
+            // Evict one speculative reference at a time. DXGI must confirm freed memory.
+            used-=m_hud_resident.front().charge;
+            m_hud_resident.pop_front();
+            xrSRWLockGuard lock(m_warm_lock);
+            requests.push_front(std::move(name));
+            break;
+        }
 		if (charge > budget - used || charge > m_warm_vram_headroom - minimum_reserve)
+		{
 			continue;
+		}
 
 		if (auto texture = resources->PrefetchTextureResident(name.c_str()))
 		{
-			m_warm_textures.push_back(texture);
 			used += charge;
 			m_warm_vram_headroom -= charge;
+			if (learned) {
+				m_learned_textures.push_back(LearnedTexture{texture, charge});
+				continue;
+			}
 
+            if (hud) {
+                m_hud_resident.push_back(LearnedTexture{texture,charge});
+            } else m_warm_textures.push_back(texture);
 			const auto bump = resources->m_textures_description.GetBumpName(texture->cName);
 			if (bump.size())
 			{
@@ -474,7 +550,8 @@ void CModelPool::PumpTextureQueue(xr_deque<xr_string>& requests, u64& used, u64 
 				const auto limit = &requests == &m_hud_texture_requests ? hud_texture_queue_limit : world_texture_queue_limit;
 				if (requests.size() + 2 <= limit)
 				{
-					requests.emplace_back(bump.c_str());
+                    if (hud) requests.emplace_front(bump.c_str());
+                    else requests.emplace_back(bump.c_str());
 					xr_string height(bump.c_str());
 					height += '#';
 					requests.push_back(std::move(height));
@@ -484,6 +561,42 @@ void CModelPool::PumpTextureQueue(xr_deque<xr_string>& requests, u64& used, u64 
 	}
 }
 
+// The sequence loader owns all frames. Never estimate its cost from frame 1 alone.
+static u64 loot_sequence_charge(const char* key)
+{
+    string_path seq;
+    if (!FS.exist(seq,"$game_textures$",key,".seq")) return 0;
+    const int size=FS.file_length(seq);
+    if (size<=0 || size>4096) return 0;
+    IReader* reader=FS.r_open(seq);
+    if (!reader) return 0;
+    const auto charge=[&]() -> u64 {
+        const char* pos=static_cast<const char*>(reader->pointer());
+        if (!pos || reader->length()!=size) return 0;
+        const char* end=pos+size;
+        auto next=[&](){
+            const char* first=pos;
+            while (pos<end && *pos!='\n' && *pos!='\r') ++pos;
+            xr_string line(first,size_t(pos-first));
+            while (pos<end && (*pos=='\n' || *pos=='\r')) ++pos;
+            return line;
+        };
+        if (next()!="26") return 0;
+        u64 total=0;
+        for (unsigned i=1;i<=13;++i) {
+            string_path frame,path;
+            xr_sprintf(frame,"ui\\loot_searching\\half_circle_colored\\icon_looting_%02ub",i);
+            if(next()!=frame || !FS.exist(path,"$game_textures$",frame,".dds")) return 0;
+            const int bytes=FS.file_length(path);
+            if (bytes<=0 || bytes>512*1024) return 0;
+            total+=2ull*bytes;
+        }
+        return pos==end ? total : 0;
+    }();
+    FS.r_close(reader);
+    return charge;
+}
+
 void CModelPool::PumpWarmTextures()
 {
 	if (!m_warm_manifest[0] || !Device.b_is_Ready || !HW.m_pAdapter ||
@@ -491,8 +604,10 @@ void CModelPool::PumpWarmTextures()
 		return;
 
 	PROF_EVENT("ModelWarmup.PumpTextures");
+	if (g_pGameLevel && g_pGameLevel->bReady && !Device.dwPrecacheFrame)
+		texture_history::enable_learning();
 	constexpr u64 minimum_reserve = 128 * warm_texture_mib;
-	if (s32(Device.dwTimeGlobal - m_warm_vram_next_poll) >= 0)
+	if (!m_warm_vram_next_poll || s32(Device.dwTimeGlobal - m_warm_vram_next_poll) >= 0)
 	{
 		m_warm_vram_next_poll = Device.dwTimeGlobal + 500;
 		m_warm_vram_headroom = 0;
@@ -506,16 +621,45 @@ void CModelPool::PumpWarmTextures()
 			adapter->Release();
 		}
 
+		const u64 limit = learned_limit(m_warm_vram_headroom, m_learned_texture_bytes);
+		m_learned_budget = limit;
+        m_hud_budget=hud_limit(m_warm_vram_headroom,m_hud_texture_bytes);
 		if (m_warm_vram_headroom <= minimum_reserve)
 		{
 			// Active shaders and in-flight loads have their own references.
 			m_warm_textures.clear();
+            m_hud_resident.clear();
 			m_world_texture_bytes = 0;
 			m_hud_texture_bytes = 0;
 		}
 	}
 
-	PumpTextureQueue(m_hud_texture_requests, m_hud_texture_bytes, 32 * warm_texture_mib);
+    if (!m_loot_checked && m_warm_vram_headroom>learned_reserve+16*warm_texture_mib) {
+        m_loot_checked=true;
+        const char* key="ui\\loot_searching\\half_circle_colored\\icon_looting_01b";
+        const u64 charge=loot_sequence_charge(key);
+        if (charge && m_hud_texture_bytes+charge<=32*warm_texture_mib) {
+            if (auto t=dxRenderDeviceRender::Instance().Resources->PrefetchTextureResident(key)) {
+                m_warm_textures.push_back(t);
+                m_hud_texture_bytes+=charge;
+                m_warm_vram_headroom-=charge;
+            }
+        }
+    }
+    for (unsigned i=0;i<2 && m_hud_texture_bytes>m_hud_budget && !m_hud_resident.empty();++i) {
+        m_hud_texture_bytes-=m_hud_resident.front().charge;
+        m_hud_resident.pop_front();
+    }
+    if (m_warm_vram_headroom>learned_reserve && m_hud_budget)
+        PumpTextureQueue(m_hud_texture_requests,m_hud_texture_bytes,m_hud_budget);
+	// Lowest ranked candidates are at the back. Never assume a released reference
+	// immediately frees GPU memory. Only the next DXGI sample restores headroom.
+	for (unsigned i = 0; i < 2 && m_learned_texture_bytes > m_learned_budget && !m_learned_textures.empty(); ++i)
+	{
+		m_learned_texture_bytes -= m_learned_textures.back().charge;
+		m_learned_textures.pop_back();
+	}
+	PumpTextureQueue(m_learned_texture_requests, m_learned_texture_bytes, m_learned_budget);
 	PumpTextureQueue(m_world_texture_requests, m_world_texture_bytes, 96 * warm_texture_mib);
 }
 #endif
@@ -818,7 +962,6 @@ dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert
 	xr_strcpy(low_name, name);
 	strlwr(low_name);
 	if (strext(low_name)) *strext(low_name) = 0;
-	
 	// 0. Search POOL
 	POOL_IT it = Pool.find(low_name);
 	if (it != Pool.end())
@@ -832,7 +975,8 @@ dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert
 	else
 	{
 		// 1. Search for already loaded model (reference, base model)
-		dxRender_Visual* Base = Instance_Find(low_name);
+		dxRender_Visual* Base;
+		Base = Instance_Find(low_name);
 
 		if (0 == Base)
 		{
@@ -851,7 +995,8 @@ dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert
 #endif
 		}
 		// 3. If found - return (cloned) reference
-		dxRender_Visual* Model = Instance_Duplicate(Base);
+		dxRender_Visual* Model;
+		Model = Instance_Duplicate(Base);
 		Registry.insert(mk_pair(Model, low_name));
 		return Model;
 	}

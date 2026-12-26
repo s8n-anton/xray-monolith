@@ -1,7 +1,9 @@
 #include "stdafx.h"
+#include <chrono>
 #pragma hdrstop
 
 #include "../xrRender/ResourceManager.h"
+#include "../xrRender/texture_history.h"
 
 #ifndef _EDITOR
 #include "../../xrEngine/render.h"
@@ -189,6 +191,17 @@ void CTexture::PostLoad()
 
 void CTexture::apply_load(u32 dwStage)
 {
+#if defined(USE_DX11) && !defined(_EDITOR)
+    if (deferredOptic.exchange(false) && !flags.bLoaded && !flags.bLoading) {
+        // First visible use must have a valid surface. Keep D3D creation on the loader.
+        auto done = std::make_shared<concurrency::event>();
+        textures_load_tasks.run([this,done]() {
+            Load(false);
+            done->set();
+        });
+        done->wait();
+    }
+#endif
     if (!flags.bLoaded)
     {
         // Never loaded, or just dropped by EvictStalledTextures(). Load() ends up in
@@ -243,6 +256,7 @@ void CTexture::ProcessStaging()
 	D3D_RESOURCE_DIMENSION type;
 	pSurface->GetType(&type);
 
+	{ 
 	switch (type)
 	{
 	case D3D_RESOURCE_DIMENSION_TEXTURE2D:
@@ -285,6 +299,7 @@ void CTexture::ProcessStaging()
 		VERIFY(!"CTexture::ProcessStaging unsupported dimensions.");
 	}
 
+	}
 	HW.pContext->CopyResource(pTargetSurface, pSurface);
 	/*
 	for( int i=0; i<iNumSubresources; ++i)
@@ -318,9 +333,9 @@ void CTexture::ProcessStaging()
 
 void CTexture::Apply(u32 dwStage)
 {
-	while (flags.bLoading)
+	if (flags.bLoading)
 	{
-		SwitchToThread();
+		wait_for_loading();
 	}
 	dwLastUsedFrame = RDEVICE.dwFrame;
 
@@ -497,9 +512,9 @@ void CTexture::apply_gif(u32 dwStage)
 
 void CTexture::apply_normal(u32 dwStage)
 {
-	while (flags.bLoading)
+	if (flags.bLoading)
 	{
-		SwitchToThread();
+		while (flags.bLoading) SwitchToThread();
 	}
 	//CHK_DX(HW.pDevice->SetTexture(dwStage,pSurface));
 	Apply(dwStage);
@@ -523,6 +538,10 @@ void CTexture::Load()
 	PROF_EVENT("CTexture::Load");
 
 	if (flags.bLoaded || flags.bLoading) return;
+#if defined(USE_DX11) && !defined(_EDITOR)
+	const u32 learnLevel = texture_history::active.load(std::memory_order_relaxed);
+	const auto learnStart = learnLevel ? std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() : 0;
+#endif
 	flags.bLoading = true;
 	flags.bLoaded = false;
 	desc_cache = 0;
@@ -737,9 +756,12 @@ void CTexture::Load()
 			// pSurface->SetPriority	(PRIORITY_NORMAL);
 			flags.MemoryUsage = mem;
 		}
-		
 		if (pSurface && bCreateView)
 			CHK_DX(HW.pDevice->CreateShaderResourceView(pSurface, NULL, &m_pSRView));
+#if defined(USE_DX11) && !defined(_EDITOR)
+		if (learnLevel && pSurface && (dwFlags & xr_resource_flagged::RF_REGISTERED))
+			texture_history::observe(learnLevel,*cName,std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()-learnStart);
+#endif
 	}
 	PostLoad();
 	flags.bLoading = false;
@@ -763,6 +785,7 @@ void CTexture::Unload()
 
 	//.	if (flags.bLoaded)		Msg		("* Unloaded: %s",cName.c_str());
 
+	flags.MemoryUsage = 0;
 	flags.bLoaded = FALSE;
 	flags.bLoadedAsStaging = FALSE;
 	if (!seqDATA.empty())

@@ -12,6 +12,44 @@
 #include <D3DX10Tex.h>
 
 #include "../xrRender/dxRenderDeviceRender.h"
+#if defined(USE_DX11) && !defined(_EDITOR)
+#include "../xrRender/texture_history.h"
+#include <condition_variable>
+namespace {
+struct heavy_dds_gate {
+    std::mutex lock;
+    std::condition_variable ready;
+    unsigned active=0,waiting=0;
+    bool speculative=false;
+};
+heavy_dds_gate heavy_dds;
+class dds_slot {
+    bool heavy,background;
+public:
+    dds_slot(const char* name,int bytes):
+        heavy(bytes>=4*1024*1024 && !_strnicmp(name,"wpn\\",4)),background(texture_history::warming) {
+        if (!heavy) return;
+        std::unique_lock<std::mutex> hold(heavy_dds.lock);
+        if (!background) ++heavy_dds.waiting;
+        heavy_dds.ready.wait(hold,[this]() {
+            return heavy_dds.active<2 && (!background || (!heavy_dds.speculative && !heavy_dds.waiting));
+        });
+        if (background) heavy_dds.speculative=true;
+        else --heavy_dds.waiting;
+        ++heavy_dds.active;
+    }
+    ~dds_slot() {
+        if (!heavy) return;
+        {
+            std::lock_guard<std::mutex> hold(heavy_dds.lock);
+            --heavy_dds.active;
+            if (background) heavy_dds.speculative=false;
+        }
+        heavy_dds.ready.notify_all();
+    }
+};
+}
+#endif
 
 // #include "std_classes.h"
 // #include "xr_avi.h"
@@ -446,14 +484,18 @@ _DDS:
 			LoadInfo.pSrcInfo = &IMG;
 
 #ifdef USE_DX11
-			R_CHK(D3DX11CreateTextureFromMemory(
+			{
+#ifndef _EDITOR
+                dds_slot permit(fRName,S->length());
+#endif
+                R_CHK(D3DX11CreateTextureFromMemory(
 				HW.pDevice,
 				S->pointer(),S->length(),
 				&LoadInfo,
 				0,
 				&pTexture2D,
 				0
-			));
+			)); }
 #else
 			R_CHK(D3DX10CreateTextureFromMemory(
 				HW.pDevice,
@@ -527,14 +569,18 @@ _DDS:
 
          HRESULT textureLoadResult;
 #ifdef USE_DX11
-            textureLoadResult = D3DX11CreateTextureFromMemory
+            {
+#ifndef _EDITOR
+                dds_slot permit(fRName,S->length());
+#endif
+                textureLoadResult = D3DX11CreateTextureFromMemory
 								(
 									HW.pDevice,S->pointer(),S->length(),
 									&LoadInfo,
 									0,
 									&pTexture2D,
 									0
-								);
+								); }
 #else
             textureLoadResult = D3DX10CreateTextureFromMemory
 								(
