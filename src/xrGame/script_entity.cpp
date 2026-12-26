@@ -235,7 +235,6 @@ void __stdcall ActionCallback(IKinematics* tpKinematics)
 	{
 
 	}
-	
 }
 
 void CScriptEntity::vfUpdateParticles()
@@ -739,6 +738,11 @@ void CScriptEntity::sound_callback(const CObject* object, int sound_type, const 
 	if (!this->object().callback(GameObject::eSound))
 		return;
 
+	// The stalker and monster binders return immediately on self sounds.
+	if (m_monster && object == &this->object())
+	{
+		return;
+	}
 	m_saved_sounds.push_back(
 		CSavedSound(
 			object->ID(),
@@ -767,19 +771,30 @@ int CScriptEntity::get_enemy_strength()
 void CScriptEntity::process_sound_callbacks()
 {
 	PROF_EVENT("CScriptEntity::process_sound_callbacks");
-	xr_vector<CSavedSound>::const_iterator I = m_saved_sounds.begin();
-	xr_vector<CSavedSound>::const_iterator E = m_saved_sounds.end();
+    if (m_saved_sounds.empty()) return;
+    // The listener is constant during this dispatch. Keep event vectors separate:
+    // a Lua callback may retain its position or change the registered handler.
+    auto& listener=object();
+    auto& callback=listener.callback(GameObject::eSound);
+    auto* receiver=listener.lua_game_object();
+    xr_vector<CSavedSound> batch;
+    batch.swap(m_saved_sounds);
+    lua_State* state=batch.size()>=8 && callback ? callback.callback_state() : nullptr;
+    luabind::object cached(state);
+    if (state) cached=receiver;
+	xr_vector<CSavedSound>::const_iterator I = batch.begin();
+	xr_vector<CSavedSound>::const_iterator E = batch.end();
 	for (; I != E; ++I)
 	{
-		PROF_EVENT("Sound: deferred Lua hearing callback");
-		object().callback(GameObject::eSound)(
-			object().lua_game_object(),
-			(*I).m_game_object_id,
-			(*I).m_sound_type,
-			(*I).m_position,
-			(*I).m_sound_power
-		);
-	}
-
-	m_saved_sounds.clear();
+        if (state && callback.callback_state()==state) {
+            callback(cached,I->m_game_object_id,I->m_sound_type,I->m_position,I->m_sound_power);
+        } else {
+            callback(receiver,I->m_game_object_id,I->m_sound_type,I->m_position,I->m_sound_power);
+        }
+    }
+    // Preserve any sounds produced during a reentrant script call.
+    if (m_saved_sounds.empty() && batch.capacity()<=8192) {
+        batch.clear();
+        batch.swap(m_saved_sounds);
+    }
 }
