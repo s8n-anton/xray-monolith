@@ -55,11 +55,7 @@ void CSoundRender_Emitter::fill_data(u8* _dest, u32 offset, u32 size)
 	while (size)
 	{
 		// cache access
-		bool cache_miss;
-		{
-			cache_miss = SoundRender->cache.request(source()->CAT, line);
-		}
-		if (cache_miss)
+		if (SoundRender->cache.request(source()->CAT, line))
 		{
 			source()->decompress(line, target->get_data());
 		}

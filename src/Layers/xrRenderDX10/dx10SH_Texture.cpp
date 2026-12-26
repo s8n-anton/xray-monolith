@@ -256,7 +256,6 @@ void CTexture::ProcessStaging()
 	D3D_RESOURCE_DIMENSION type;
 	pSurface->GetType(&type);
 
-	{ 
 	switch (type)
 	{
 	case D3D_RESOURCE_DIMENSION_TEXTURE2D:
@@ -299,7 +298,6 @@ void CTexture::ProcessStaging()
 		VERIFY(!"CTexture::ProcessStaging unsupported dimensions.");
 	}
 
-	}
 	HW.pContext->CopyResource(pTargetSurface, pSurface);
 	/*
 	for( int i=0; i<iNumSubresources; ++i)

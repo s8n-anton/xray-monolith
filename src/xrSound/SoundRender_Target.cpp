@@ -82,13 +82,9 @@ void CSoundRender_Target::attach()
 	VERIFY(0==wave);
 	VERIFY(m_pEmitter);
 	ov_callbacks ovc = {ov_read_func, ov_seek_func, ov_close_func, ov_tell_func};
-	{
-		wave = sound_preload::open(*m_pEmitter->source()->pname, wave_cached);
-	}
+	wave = sound_preload::open(*m_pEmitter->source()->pname, wave_cached);
 	R_ASSERT3(wave&&wave->length(), "Can't open wave file:", m_pEmitter->source()->pname.c_str());
-	{
-		ov_open_callbacks(wave, &ovf,NULL, 0, ovc);
-	}
+	ov_open_callbacks(wave, &ovf,NULL, 0, ovc);
 	VERIFY(0!=wave);
 }
 
