@@ -1,16 +1,14 @@
 #include "stdafx.h"
-#include "sound_preload.h"
 #pragma hdrstop
 
 #include "SoundRender_Core.h"
 #include "SoundRender_Source.h"
 #include "SoundRender_Emitter.h"
 #include "SoundRender_Target.h"
+#include "sound_preload.h"
 
 void CSoundRender_Emitter::fill_data(u8* _dest, u32 offset, u32 size)
 {
-	if (size && sound_preload::copy_pcm(*source()->pname, source()->dwBytesTotal, offset, _dest, size))
-		return;
 	/*
 		Msg				("stream: %10s - %d",*source->fname,size);
 		CopyMemory	(_dest,&source->m_buffer.front()+offset,size);
@@ -45,6 +43,8 @@ void CSoundRender_Emitter::fill_data(u8* _dest, u32 offset, u32 size)
 	//	Msg			("Final: %d - %d",size,size-left);
 	/*/
 	//*
+	if (size && sound_preload::copy_pcm(*source()->pname, source()->dwBytesTotal, offset, _dest, size))
+		return;
 	u32 line_size = SoundRender->cache.get_linesize();
 	u32 line = offset / line_size;
 
@@ -55,7 +55,11 @@ void CSoundRender_Emitter::fill_data(u8* _dest, u32 offset, u32 size)
 	while (size)
 	{
 		// cache access
-		if (SoundRender->cache.request(source()->CAT, line))
+		bool cache_miss;
+		{
+			cache_miss = SoundRender->cache.request(source()->CAT, line);
+		}
+		if (cache_miss)
 		{
 			source()->decompress(line, target->get_data());
 		}

@@ -1,5 +1,7 @@
 #include "stdafx.h"
 #include "igame_level.h"
+#include "../xrSound/sound_preload.h"
+namespace motion_cache { void warm(); void save(); }
 #include "igame_persistent.h"
 
 #include "x_ray.h"
@@ -37,6 +39,8 @@ IGame_Level::IGame_Level()
 IGame_Level::~IGame_Level()
 {
 	Device.secondary_tasks.wait();
+	motion_cache::save();
+	sound_preload::save_metadata();
 
 	if (Core.ParamsData.test(ECoreParams::nes_texture_storing))
 		Device.m_pRender->ResourcesStoreNecessaryTextures();
@@ -69,7 +73,6 @@ void IGame_Level::net_Stop()
         Objects.Update(false);
         Objects.ProcessDestroyQueue();
     }
-		
 	// Destroy all objects
 	Objects.Unload();
 	IR_Release();
@@ -101,6 +104,7 @@ bool IGame_Level::Load(u32 dwNum)
 
 	// Initialize level data
 	pApp->Level_Set(dwNum);
+	motion_cache::warm();
 	string_path temp;
 	if (!FS.exist(temp, "$level$", "level.ltx"))
 		Debug.fatal(DEBUG_INFO, "Can't find level configuration file '%s'.", temp);

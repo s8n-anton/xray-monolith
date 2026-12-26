@@ -2,6 +2,7 @@
 #pragma hdrstop
 
 #include "motion.h"
+#include "motion_cache.inl"
 #include "envelope.h"
 
 #define EOBJ_OMOTION 0x1100
@@ -104,6 +105,12 @@ void COMotion::SaveMotion(const char* buf)
 
 bool COMotion::LoadMotion(const char* buf)
 {
+	if (auto bytes=motion_cache::fetch(buf))
+	{
+		IReader reader(const_cast<u8*>(bytes->data()),int(bytes->size()));
+		R_ASSERT(reader.find_chunk(EOBJ_OMOTION));
+		return Load(reader);
+	}
 	destructor<IReader> F(FS.r_open(buf));
 	R_ASSERT(F().find_chunk(EOBJ_OMOTION));
 	return Load(F());
