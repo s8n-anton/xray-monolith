@@ -4,6 +4,7 @@
 ////////////////////////////////////////////////////////////////////////////
 
 #include "pch_script.h"
+#include "Scope.h"
 #include "inventory.h"
 #include "actor.h"
 #include "../xrEngine/CameraBase.h"
@@ -152,7 +153,7 @@ void CInventory::Take(CGameObject* pObj, bool bNotActivate, bool strict_placemen
 
 	m_all.push_back(pIItem);
     if (g_actor && smart_cast<CActor*>(m_pOwner)==g_actor) {
-        if (pObj->cast_addon_scope()) CWeapon::QueueOpticHud(pObj->cNameSect());
+        if (smart_cast<CScope*>(pObj)) CWeapon::QueueOpticHud(pObj->cNameSect());
         else if (auto* weapon=pObj->cast_weapon()) weapon->QueueMountedOptic();
     }
 

@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "../Scope.h"
 
 #include "UIMainIngameWnd.h"
 #include "UIMessagesWindow.h"
@@ -579,7 +580,7 @@ void CUIMainIngameWnd::SetPickUpItem(CInventoryItem* PickUpItem)
             if (weapon->IsScopeAttached()) {
                 weapon->QueueMountedOptic();
             }
-        } else if (item.cast_addon_scope()) {
+        } else if (smart_cast<CScope*>(&item)) {
             CWeapon::QueueOpticHud(item.cNameSect());
         }
     }
