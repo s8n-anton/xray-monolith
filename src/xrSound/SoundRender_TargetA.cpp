@@ -6,7 +6,6 @@
 #include "soundrender_source.h"
 
 xr_vector<u8> g_target_temp_data;
-xr_vector<u8> g_target_temp_data_16;
 
 CSoundRender_TargetA::CSoundRender_TargetA(): CSoundRender_Target()
 {
@@ -69,16 +68,22 @@ void CSoundRender_TargetA::start(CSoundRender_Emitter* E)
 
 	// Calc storage
 	buf_block = sdef_target_block * E->source()->m_wformat.nAvgBytesPerSec / 1000;
-	g_target_temp_data.resize(buf_block);
-	g_target_temp_data_16.resize(buf_block * 2);
+	queued_blocks = 0;
+	if (g_target_temp_data.size() < buf_block) g_target_temp_data.resize(buf_block);
+}
+
+void CSoundRender_TargetA::queue_initial()
+{
+	const auto& format = m_pEmitter->source()->m_wformat;
+	const u32 frames = format.nSamplesPerSec * 150 / 1000;
+	fill_block(pBuffers[0], frames * format.nBlockAlign);
+	A_CHK(alSourceQueueBuffers(pSource, 1, pBuffers));
+	queued_blocks = 1;
 }
 
 void CSoundRender_TargetA::render()
 {
-	for (u32 buf_idx = 0; buf_idx < sdef_target_count; buf_idx++)
-		fill_block(pBuffers[buf_idx]);
-
-	A_CHK(alSourceQueueBuffers(pSource, sdef_target_count, pBuffers));
+	queue_initial();
 	if (Slot != u32(-1) && !m_pEmitter->bIntro)
 	{
 		A_CHK(alSource3i(pSource, AL_AUXILIARY_SEND_FILTER, Slot, 0, AL_FILTER_NULL));
@@ -101,6 +106,7 @@ void CSoundRender_TargetA::stop()
 		A_CHK(alSourcei (pSource, AL_BUFFER, NULL));
 		A_CHK(alSourcei (pSource, AL_SOURCE_RELATIVE, TRUE));
 	}
+	queued_blocks = 0;
 	inherited::stop();
 }
 
@@ -110,9 +116,7 @@ void CSoundRender_TargetA::rewind()
 
 	A_CHK(alSourceStop(pSource));
 	A_CHK(alSourcei (pSource, AL_BUFFER, NULL));
-	for (u32 buf_idx = 0; buf_idx < sdef_target_count; buf_idx++)
-		fill_block(pBuffers[buf_idx]);
-	A_CHK(alSourceQueueBuffers (pSource, sdef_target_count, pBuffers));
+	queue_initial();
 	A_CHK(alSourcePlay (pSource));
 }
 
@@ -120,37 +124,33 @@ void CSoundRender_TargetA::update()
 {
 	inherited::update();
 
-	ALint processed;
-	// Get status
+	ALint processed = 0;
 	A_CHK(alGetSourcei(pSource, AL_BUFFERS_PROCESSED, &processed));
-
-	if (processed > 0)
+	while (processed-- > 0)
 	{
-		while (processed)
-		{
-			ALuint BufferID;
-			A_CHK(alSourceUnqueueBuffers(pSource, 1, &BufferID));
-			fill_block(BufferID);
-			A_CHK(alSourceQueueBuffers(pSource, 1, &BufferID));
-			--processed;
-		}
-
-		ALint state;
-		A_CHK(alGetSourcei(pSource, AL_SOURCE_STATE, &state));
-		if (state == AL_STOPPED)
-		A_CHK(alSourcePlay(pSource));
+		ALuint buffer;
+		A_CHK(alSourceUnqueueBuffers(pSource, 1, &buffer));
+		fill_block(buffer, buf_block);
+		A_CHK(alSourceQueueBuffers(pSource, 1, &buffer));
 	}
-	else
+
+	if (queued_blocks < sdef_target_count)
 	{
-		// processed == 0
-		// check play status -- if stopped then queue is not being filled fast enough
-		ALint state;
-		A_CHK(alGetSourcei(pSource, AL_SOURCE_STATE, &state));
-		if (state != AL_PLAYING)
+		if (SoundRender->allow_prime())
 		{
-			//			Log		("Queuing underrun detected.");
-			A_CHK(alSourcePlay(pSource));
+			const u64 start = CPU::QPC();
+			ALuint buffer = pBuffers[queued_blocks];
+			fill_block(buffer, buf_block);
+			A_CHK(alSourceQueueBuffers(pSource, 1, &buffer));
+			++queued_blocks;
+			SoundRender->account_prime(CPU::QPC() - start);
 		}
+	}
+	ALint state;
+	A_CHK(alGetSourcei(pSource, AL_SOURCE_STATE, &state));
+	if (state == AL_STOPPED)
+	{
+		A_CHK(alSourcePlay(pSource));
 	}
 }
 
@@ -206,20 +206,15 @@ void CSoundRender_TargetA::fill_parameters()
 	VERIFY2(m_pEmitter, SE->source()->file_name());
 }
 
-void CSoundRender_TargetA::fill_block(ALuint BufferID)
+void CSoundRender_TargetA::fill_block(ALuint BufferID, u32 bytes)
 {
 	R_ASSERT(m_pEmitter);
-	ALuint format = (m_pEmitter->source()->m_wformat.nChannels == 1) ? AL_FORMAT_MONO16 : AL_FORMAT_STEREO16;
-	if (format == AL_FORMAT_MONO16)
-	{
-		m_pEmitter->fill_block(&g_target_temp_data.front(), g_target_temp_data.size());
-		A_CHK(alBufferData(BufferID, format, &g_target_temp_data.front(), g_target_temp_data.size(), m_pEmitter->source()->m_wformat.nSamplesPerSec));
-	}
-	else
-	{
-		m_pEmitter->fill_block(&g_target_temp_data_16.front(), g_target_temp_data_16.size());
-		A_CHK(alBufferData(BufferID, format, &g_target_temp_data_16.front(), g_target_temp_data_16.size(), m_pEmitter->source()->m_wformat.nSamplesPerSec));
-	}
+	const auto& wave = m_pEmitter->source()->m_wformat;
+	const ALuint format = wave.nChannels == 1 ? AL_FORMAT_MONO16 : AL_FORMAT_STEREO16;
+	const auto rate = wave.nSamplesPerSec;
+	VERIFY(bytes && bytes <= g_target_temp_data.size());
+	m_pEmitter->fill_block(&g_target_temp_data.front(), bytes);
+	A_CHK(alBufferData(BufferID, format, &g_target_temp_data.front(), bytes, rate));
 }
 
 void CSoundRender_TargetA::source_changed()
