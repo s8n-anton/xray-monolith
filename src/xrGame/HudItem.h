@@ -81,6 +81,8 @@ public:
 	virtual void OnStateSwitch(u32 S, u32 oldState) = 0;
 };
 
+struct HudMaterialState;
+
 class CHudItem : public CHUDState
 {
 protected:
@@ -112,7 +114,8 @@ protected:
 
 	bool HasHudMotionReached(u32 state, float fraction) const;
 
-	attachable_hud_item* m_attachable;
+	attachable_hud_item* m_attachable = nullptr;
+	HudMaterialState* m_hud_materials = nullptr;
 
 	float m_fLR_CameraFactor; // Фактор бокового наклона худа при ходьбе [-1; +1]
 	float m_fLR_MovingFactor; // Фактор бокового наклона худа при движении камеры [-1; +1]
@@ -212,6 +215,8 @@ public:
 	IC void RenderHud(BOOL B) { m_huditem_flags.set(fl_renderhud, B); }
 	IC BOOL RenderHud() { return m_huditem_flags.test(fl_renderhud); }
 	attachable_hud_item* HudItemData();
+	const HudMaterialState* DeferredHudMaterials();
+	bool DeferHudMaterialChange(int id, LPCSTR shader, LPCSTR texture, bool reset);
 	bool IsAttachedToHUD();
 	virtual bool ParentIsActor();
 	virtual float GetNearWallRange();
@@ -255,8 +260,8 @@ protected:
 	HUD_SOUND_COLLECTION_LAYERED m_sounds;
 
 private:
-	CPhysicItem* m_object;
-	CInventoryItem* m_item;
+	CPhysicItem* m_object = nullptr;
+	CInventoryItem* m_item = nullptr;
 
 public:
 	const shared_str& HudSection() const { return hud_sect; }
