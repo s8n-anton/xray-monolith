@@ -156,7 +156,6 @@ void CTexture::ProcessStaging()
 	D3D_RESOURCE_DIMENSION type;
 	pSurface->GetType(&type);
 
-	{ 
 	switch (type)
 	{
 	case D3D_RESOURCE_DIMENSION_TEXTURE2D:
@@ -199,7 +198,6 @@ void CTexture::ProcessStaging()
 		VERIFY(!"CTexture::ProcessStaging unsupported dimensions.");
 	}
 
-	}
 	HW.pContext->CopyResource(pTargetSurface, pSurface);
 	/*
 	for( int i=0; i<iNumSubresources; ++i)
@@ -413,7 +411,7 @@ void CTexture::Load()
 	const u32 learnLevel = texture_history::active.load(std::memory_order_relaxed);
 	const auto learnStart = learnLevel ? std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() : 0;
 #endif
-		flags.bLoaded = true;
+	flags.bLoaded = true;
 	desc_cache = 0;
 	if (pSurface) return;
 

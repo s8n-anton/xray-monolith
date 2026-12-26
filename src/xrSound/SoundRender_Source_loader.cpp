@@ -56,9 +56,7 @@ void CSoundRender_Source::decompress(u32 line, OggVorbis_File* ovf)
 	// seek
 	u32 cur_pos = u32(ov_pcm_tell(ovf));
 	if (cur_pos != buf_offs)
-		{
-			ov_pcm_seek(ovf, buf_offs);
-		}
+		ov_pcm_seek(ovf, buf_offs);
 
 	// decompress
 	i_decompress_fr(ovf, dest, left);
@@ -87,13 +85,9 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName)
 	}
 	else
 	{
-		{
-			wave = sound_preload::open(*pname, wave_cached);
-		}
+		wave = sound_preload::open(*pname, wave_cached);
 		R_ASSERT3(wave&&wave->length(), "Can't open wave file:", pname.c_str());
-		{
-			ov_open_callbacks(wave, &ovf,NULL, 0, ovc);
-		}
+		ov_open_callbacks(wave, &ovf,NULL, 0, ovc);
 
 		vorbis_info* ovi = ov_info(&ovf, -1);
 		// verify
