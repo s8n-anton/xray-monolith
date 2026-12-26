@@ -1,7 +1,9 @@
 #include "stdafx.h"
+#include <chrono>
 #pragma hdrstop
 
 #include "../xrRender/ResourceManager.h"
+#include "../xrRender/texture_history.h"
 
 #ifndef _EDITOR
 #include "../../xrEngine/render.h"
@@ -154,6 +156,7 @@ void CTexture::ProcessStaging()
 	D3D_RESOURCE_DIMENSION type;
 	pSurface->GetType(&type);
 
+	{ 
 	switch (type)
 	{
 	case D3D_RESOURCE_DIMENSION_TEXTURE2D:
@@ -196,6 +199,7 @@ void CTexture::ProcessStaging()
 		VERIFY(!"CTexture::ProcessStaging unsupported dimensions.");
 	}
 
+	}
 	HW.pContext->CopyResource(pTargetSurface, pSurface);
 	/*
 	for( int i=0; i<iNumSubresources; ++i)
@@ -405,7 +409,11 @@ void CTexture::Load(bool staging)
 void CTexture::Load()
 #endif
 {
-	flags.bLoaded = true;
+#if defined(USE_DX11) && !defined(_EDITOR)
+	const u32 learnLevel = texture_history::active.load(std::memory_order_relaxed);
+	const auto learnStart = learnLevel ? std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() : 0;
+#endif
+		flags.bLoaded = true;
 	desc_cache = 0;
 	if (pSurface) return;
 
@@ -606,9 +614,12 @@ void CTexture::Load()
 			// pSurface->SetPriority	(PRIORITY_NORMAL);
 			flags.MemoryUsage = mem;
 		}
-		
 		if (pSurface && bCreateView)
 			CHK_DX(HW.pDevice->CreateShaderResourceView(pSurface, NULL, &m_pSRView));
+#if defined(USE_DX11) && !defined(_EDITOR)
+		if (learnLevel && pSurface && (dwFlags & xr_resource_flagged::RF_REGISTERED))
+			texture_history::observe(learnLevel,*cName,std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()-learnStart);
+#endif
 	}
 	PostLoad();
 }
@@ -622,6 +633,7 @@ void CTexture::Unload()
 
 	//.	if (flags.bLoaded)		Msg		("* Unloaded: %s",cName.c_str());
 
+	flags.MemoryUsage = 0;
 	flags.bLoaded = FALSE;
 	flags.bLoadedAsStaging = FALSE;
 	if (!seqDATA.empty())

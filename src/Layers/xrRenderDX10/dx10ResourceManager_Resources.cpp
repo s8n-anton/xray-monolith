@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "../../xrEngine/optic_loading.h"
 #pragma hdrstop
 
 #pragma warning(disable:4995)
@@ -12,6 +13,7 @@
 #include <D3DX10Core.h>
 
 #include "../xrRender/ResourceManager.h"
+#include "../xrRender/texture_history.h"
 #include "../xrRender/tss.h"
 #include "../xrRender/blenders/blender.h"
 #include "../xrRender/blenders/blender_recorder.h"
@@ -668,6 +670,17 @@ CTexture* CResourceManager::_CreateTexture(LPCSTR _Name)
 		T->dwFlags |= xr_resource_flagged::RF_REGISTERED;
 		m_textures.insert(mk_pair(T->set_name(Name), T));
 		T->Preload();
+#if defined(USE_DX11) && !defined(_EDITOR)
+        // Keep the material and bump metadata. Only postpone new weapon DDS resources.
+        if (Device.b_is_Ready && optic_loading::inventory_optic && !_strnicmp(Name,"wpn\\",4)) {
+            string_path path;
+            if (FS.exist(path,"$game_textures$",Name,".dds") &&
+                !FS.exist(path,"$game_textures$",Name,".seq") && !FS.exist(path,"$game_textures$",Name,".ogm") &&
+                !FS.exist(path,"$game_textures$",Name,".avi") && !FS.exist(path,"$game_textures$",Name,".gif")) {
+                return T;
+            }
+        }
+#endif
 		if (Device.b_is_Ready && !bDeferredLoad) T->Load();
 		return T;
 	}
@@ -703,7 +716,14 @@ ref_texture CResourceManager::PrefetchTextureResident(LPCSTR name)
 	texture->set_name(normalized);
 	texture_warmup_tasks.run([this, texture]()
 	{
+#ifndef _EDITOR
+		const bool previous = texture_history::warming;
+		texture_history::warming = true;
+#endif
 		texture->Load(false);
+#ifndef _EDITOR
+		texture_history::warming = previous;
+#endif
 		xrCriticalSectionGuard lock(creationGuard);
 		m_texture_warmup_ready.push_back(texture);
 	});
