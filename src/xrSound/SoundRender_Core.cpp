@@ -94,7 +94,6 @@ void CSoundRender_Core::_initialize(int stage)
 }
 
 extern xr_vector<u8> g_target_temp_data;
-extern xr_vector<u8> g_target_temp_data_16;
 
 void CSoundRender_Core::_clear()
 {
@@ -115,7 +114,6 @@ void CSoundRender_Core::_clear()
 	s_emitters.clear();
 
 	g_target_temp_data.clear();
-	g_target_temp_data_16.clear();
 }
 
 void CSoundRender_Core::stop_emitters()
@@ -556,10 +554,8 @@ void CSoundRender_Core::refresh_sources()
 }
 void CSoundRender_Core::set_environment_size	(CSound_environment* src_env, CSound_environment** dst_env)
 {
-	
 }
 void CSoundRender_Core::set_environment	(u32 id, CSound_environment** dst_env)
 {
-	
 }
 #endif

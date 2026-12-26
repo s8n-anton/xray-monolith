@@ -19,7 +19,9 @@ public:
 
 	ALuint buf_block;
 private:
-	void fill_block(ALuint BufferID);
+	u32 queued_blocks = 0;
+	void queue_initial();
+	void fill_block(ALuint BufferID, u32 bytes);
 public:
 	CSoundRender_TargetA();
 	virtual ~CSoundRender_TargetA();

@@ -58,6 +58,8 @@ protected:
 	int m_iPauseCounter;
 	u64 m_occlusion_ticks = 0;
 	u32 m_occlusion_queries = 0;
+	u64 prime_ticks = 0;
+	u32 prime_count = 0;
 public:
 	// Cache
 	CSoundRender_Cache cache;
@@ -101,7 +103,6 @@ public:
 
 	// listener
 	virtual void update_listener(const Fvector& P, const Fvector& D, const Fvector& N, float dt)=0;
-	
 	//  EFX listener
 	virtual void set_listener(const CSoundRender_Environment& env)=0;
 	virtual void get_listener(CSoundRender_Environment& env)=0;
@@ -131,6 +132,8 @@ public:
 
 	virtual float get_occlusion_to(const Fvector& hear_pt, const Fvector& snd_pt, float dispersion = 0.2f);
 	float get_occlusion(Fvector& P, float R, Fvector* occ) override;
+	bool allow_prime() const;
+	void account_prime(u64 ticks) { prime_ticks += ticks; ++prime_count; }
 	bool try_refresh_occlusion(Fvector& position, Fvector* triangle, float& result);
 	CSoundRender_Environment* get_environment(const Fvector& P);
 
