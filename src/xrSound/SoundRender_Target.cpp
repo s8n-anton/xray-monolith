@@ -26,7 +26,7 @@ BOOL CSoundRender_Target::_initialize()
 
 void CSoundRender_Target::_destroy()
 {
-	if (wave) dettach();
+	dettach();
 	m_pEmitter = nullptr;
 	rendering = FALSE;
 	wave = 0;
@@ -82,13 +82,21 @@ void CSoundRender_Target::attach()
 	VERIFY(0==wave);
 	VERIFY(m_pEmitter);
 	ov_callbacks ovc = {ov_read_func, ov_seek_func, ov_close_func, ov_tell_func};
-	wave = sound_preload::open(*m_pEmitter->source()->pname, wave_cached);
+	wave = sound_preload::music_reader(music_stream);
+	if (wave) wave_cached=true;
+	else wave = sound_preload::open(*m_pEmitter->source()->pname, wave_cached);
 	R_ASSERT3(wave&&wave->length(), "Can't open wave file:", m_pEmitter->source()->pname.c_str());
 	ov_open_callbacks(wave, &ovf,NULL, 0, ovc);
 	VERIFY(0!=wave);
 }
 
 void CSoundRender_Target::dettach()
+{
+    sound_preload::release_music(music_stream);
+    close_reader();
+}
+
+void CSoundRender_Target::close_reader()
 {
 	if (wave)
 	{

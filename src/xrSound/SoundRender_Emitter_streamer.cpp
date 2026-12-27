@@ -43,6 +43,9 @@ void CSoundRender_Emitter::fill_data(u8* _dest, u32 offset, u32 size)
 	//	Msg			("Final: %d - %d",size,size-left);
 	/*/
 	//*
+    if (size && target && (target->music_stream || (*source()->fname && **source()->fname=='m')))
+        sound_preload::prepare_music(target->music_stream,*source()->pname,*source()->fname,
+            source()->dwBytesTotal,source()->channels_num(),offset);
 	if (size && sound_preload::copy_pcm(*source()->pname, source()->dwBytesTotal, offset, _dest, size))
 		return;
 	u32 line_size = SoundRender->cache.get_linesize();

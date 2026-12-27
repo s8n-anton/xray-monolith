@@ -3,6 +3,7 @@
 #pragma once
 
 #include "SoundRender.h"
+#include "sound_preload.h"
 
 class CSoundRender_Target
 {
@@ -15,11 +16,14 @@ protected:
 	OggVorbis_File ovf;
 	IReader* wave;
 	bool wave_cached = false;
+	void close_reader();
 	void attach();
 	void dettach();
 public:
+	sound_preload::music_handle music_stream;
 	OggVorbis_File* get_data()
 	{
+		if (wave && !wave_cached && music_stream) close_reader();
 		if (!wave) attach();
 		return &ovf;
 	}
