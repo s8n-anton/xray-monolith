@@ -163,6 +163,7 @@ end
 -- Cache parsed files
 local xml_string_debug_enabled = false
 local xml_string_cache = {}
+local xml_cache_count, xml_cache_bytes = 0, 0
 
 local function print_xml_error(xml_file_name, s, ...)
 	return printf_me("!DXML Error, file " .. xml_file_name .. " : " .. s, ...)
@@ -975,20 +976,26 @@ _G.COnXmlRead = function(xml_file_name, xml_string)
 		return xml_string
 	end
 
-	if xml_string_cache[xml_file_name] then
+    local cached = xml_string_cache[xml_file_name]
+    if cached and cached.source == xml_string then
 		if xml_string_debug_enabled then print_parser_msg(xml_file_name, "cache found, load cache") end
-		return xml_string_cache[xml_file_name]
-	end
+		return cached.result
+    elseif cached then
+        xml_string_cache[xml_file_name] = nil
+        xml_cache_count = xml_cache_count - 1
+        xml_cache_bytes = xml_cache_bytes - #cached.source - #cached.result
+    end
 
 	if xml_string_debug_enabled then print_parser_msg(xml_file_name, "loaded") end
 
-	local xml_table = try(parser.simple_dom, parser, xml_string, parser_options)
+    local source = xml_string
+    local xml_table = try(parser.simple_dom, parser, xml_string, parser_options)
 	if not xml_table then
 		print_parser_error(xml_file_name, "error parsing")
 		return xml_string
 	end
 
-	local xml_obj = try(xml_object, xml_file_name, xml_string, xml_table)
+    local xml_obj = try(xml_object, xml_file_name, xml_string, xml_table)
 	if not xml_obj then
 		print_parser_error(xml_file_name, "error creating xml_obj")
 		return xml_string
@@ -999,15 +1006,20 @@ _G.COnXmlRead = function(xml_file_name, xml_string)
 	local flags = {
 		cache = false -- If true, the result will be cached and the callback will not be fired next time
 	}
-	SendScriptCallback("on_xml_read", xml_file_name, xml_obj, flags)
+    SendScriptCallback("on_xml_read", xml_file_name, xml_obj, flags)
 	if xml_string_debug_enabled then print_parser_msg(xml_file_name, "callback") end
 
-	xml_string = parser:simple_xml(xml_table)
+    xml_string = parser:simple_xml(xml_table)
 
-	-- Cache parsed file
-	if flags.cache then
-		xml_string_cache[xml_file_name] = xml_string
-	end
+    -- Only reuse explicit opt-ins. Dynamic handlers still run on every load.
+    if flags.cache and type(xml_string) == "string" then
+        local size = #source + #xml_string
+        if size <= 2097152 and xml_cache_count < 128 and xml_cache_bytes + size <= 8388608 then
+            xml_string_cache[xml_file_name] = {source = source, result = xml_string}
+            xml_cache_bytes = xml_cache_bytes + size
+            xml_cache_count = xml_cache_count + 1
+        end
+    end
 	return xml_string
 end
 
