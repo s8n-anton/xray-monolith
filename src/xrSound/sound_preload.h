@@ -4,7 +4,7 @@ class IReader;
 namespace sound_preload {
     struct music_stream;
     using music_handle=std::shared_ptr<music_stream>;
-    void prepare_music(music_handle&,const char*,const char*,unsigned,unsigned,unsigned);
+    bool copy_music(music_handle&,const char*,const char*,unsigned,unsigned,unsigned,void*,unsigned);
     void release_music(music_handle&);
     IReader* music_reader(const music_handle&);
     struct metadata {

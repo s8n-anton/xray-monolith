@@ -155,6 +155,7 @@ void start() {
         Msg("! [sound_preload] Loader unavailable, using normal file access");
         return;
     }
+    music.start();
     if(!FS.path_exist("$game_sounds$")) return;
     // Read DB voices only on the loading thread. Retain OGG bytes, not PCM.
     MEMORYSTATUSEX ram{};
@@ -301,6 +302,7 @@ void start() {
 
 
 void shutdown() {
+    music.stop();
     bank.stop();
     voice_map retired_voices;
     { std::lock_guard<std::mutex> guard(voice_lock); retired_voices.swap(voice_cache); }
