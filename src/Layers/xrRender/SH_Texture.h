@@ -118,6 +118,10 @@ public: //	Public class members (must be encapsulated furthur)
 	CTheoraSurface* pTheora;
 	float m_material;
 	shared_str m_bumpmap;
+#if defined(USE_DX11) && !defined(_EDITOR)
+    // Immutable from publication until destruction, independent of Load/Unload.
+    shared_str shaderBump;
+#endif
 
 	bool m_is_hot = false;		//--DSR-- HeatVision
 	bool m_is_glowing = false;	//--DSR-- SilencerOverheat
@@ -150,8 +154,13 @@ struct resptrcode_texture : public resptr_base<CTexture>
 {
 	void create(LPCSTR _name);
 	void destroy() { _set(NULL); }
-	shared_str bump_get() { while (_get() && _get()->flags.bLoading) { SwitchToThread(); }return _get()->m_bumpmap; }
+#if defined(USE_DX11) && !defined(_EDITOR)
+    shared_str bump_get() { return _get()->shaderBump; }
+    bool bump_exist() { return _get() && _get()->shaderBump.size()!=0; }
+#else
+    shared_str bump_get() { while (_get() && _get()->flags.bLoading) { SwitchToThread(); }return _get()->m_bumpmap; }
 	bool bump_exist() { while (_get() && _get()->flags.bLoading) { SwitchToThread(); }return 0!=bump_get().size(); }
+#endif
 };
 
 typedef resptr_core<CTexture, resptrcode_texture>

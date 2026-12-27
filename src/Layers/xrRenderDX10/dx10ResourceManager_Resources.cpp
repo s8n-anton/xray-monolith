@@ -628,6 +628,26 @@ void CResourceManager::DeleteGeom(const SGeometry* Geom)
 }
 
 //--------------------------------------------------------------------------------------------------------------
+#if defined(USE_DX11)
+ref_texture CResourceManager::TryAcquireTexture(LPCSTR name)
+{
+    if (!name || !*name || *name=='$' || !xr_strcmp(name,"null")) return {};
+    string_path normalized;
+    xr_strcpy(normalized,name);
+    fix_texture_name(normalized);
+    xrCriticalSectionGuard index(textureIndexGuard);
+    auto it=m_textures.find(normalized);
+    if (it==m_textures.end()) return {};
+    auto* texture=it->second;
+    // Do not resurrect an object awaiting _DeleteTexture.
+    auto& count=texture->dwReference;
+    u32 refs=count.load(std::memory_order_relaxed);
+    while (refs && refs!=u32(-1))
+        if (count.compare_exchange_weak(refs,refs+1,std::memory_order_relaxed))
+            return ref_texture(texture,false);
+    return {};
+}
+#endif
 xr_task_group textures_load_tasks;
 CTexture* CResourceManager::_CreateTexture(LPCSTR _Name)
 {
@@ -648,8 +668,17 @@ CTexture* CResourceManager::_CreateTexture(LPCSTR _Name)
 	{
 		CTexture* T = xr_new<CTexture>();
 		T->dwFlags |= xr_resource_flagged::RF_REGISTERED;
-		m_textures.insert(mk_pair(T->set_name(Name), T));
-		T->Preload();
+        T->set_name(Name);
+        T->Preload();
+#if defined(USE_DX11) && !defined(_EDITOR)
+        T->shaderBump=T->m_bumpmap;
+#endif
+        {
+#if defined(USE_DX11)
+            xrCriticalSectionGuard index(textureIndexGuard);
+#endif
+            m_textures.insert(mk_pair(*T->cName,T));
+        }
 #if defined(USE_DX11) && !defined(_EDITOR)
         // Keep the material and bump metadata. Only postpone new weapon DDS resources.
         if (Device.b_is_Ready && optic_loading::inventory_optic && !_strnicmp(Name,"wpn\\",4)) {
@@ -691,15 +720,23 @@ ref_texture CResourceManager::PrefetchTextureResident(LPCSTR name)
 	xr_strcpy(normalized, name);
 	fix_texture_name(normalized);
 
-	xrCriticalSectionGuard lock(creationGuard);
-	if (m_textures.find(normalized) != m_textures.end())
-		return {};
+    ref_texture texture;
+    {
+        xrCriticalSectionGuard lock(creationGuard);
+        if (m_textures.find(normalized) != m_textures.end())
+            return {};
 
-	ref_texture texture(xr_new<CTexture>());
-	texture->dwFlags |= xr_resource_flagged::RF_REGISTERED;
-	m_textures.insert(mk_pair(texture->set_name(normalized), texture._get()));
-	texture->Preload();
-
+        texture=ref_texture(xr_new<CTexture>());
+        texture->dwFlags |= xr_resource_flagged::RF_REGISTERED;
+        texture->set_name(normalized);
+        texture->Preload();
+#ifndef _EDITOR
+        texture->shaderBump=texture->m_bumpmap;
+#endif
+        xrCriticalSectionGuard index(textureIndexGuard);
+        m_textures.insert(mk_pair(*texture->cName,texture._get()));
+    }
+    // The strong reference survives publication and task submission.
 	const DWORD caller = GetCurrentThreadId();
 	texture_warmup_tasks.run([texture, caller]()
 	{
@@ -732,7 +769,10 @@ void CResourceManager::_DeleteTexture(const CTexture* T)
 	map_Texture::iterator I = m_textures.find(N);
 	if (I != m_textures.end())
 	{
-		m_textures.erase(I);
+#if defined(USE_DX11)
+        xrCriticalSectionGuard index(textureIndexGuard);
+#endif
+        m_textures.erase(I);
 		return;
 	}
 	Msg("! ERROR: Failed to find texture surface '%s'", *T->cName);

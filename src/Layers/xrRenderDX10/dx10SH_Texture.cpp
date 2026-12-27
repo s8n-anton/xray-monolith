@@ -31,7 +31,13 @@ extern xr_task_group textures_load_tasks;
 void resptrcode_texture::create(LPCSTR _name)
 {
 	PROF_EVENT("resptrcode_texture::create");
-	_set(DEV->_CreateTexture(_name));
+#if defined(USE_DX11) && !defined(_EDITOR)
+    if (auto existing=DEV->TryAcquireTexture(_name)) {
+        _set(existing._get());
+        return;
+    }
+#endif
+    _set(DEV->_CreateTexture(_name));
 }
 
 

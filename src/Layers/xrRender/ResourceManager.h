@@ -91,6 +91,10 @@ private:
 	xr_vector<ref_texture> m_necessary;
 	// misc
 	xrCriticalSection creationGuard;
+#if defined(USE_DX11)
+    // Writers take creationGuard first. Readers never take it under this lock.
+    xrCriticalSection textureIndexGuard;
+#endif
 
 public:
 	CTextureDescrMngr m_textures_description;
@@ -124,7 +128,8 @@ public:
 	// Low level resource creation
 	CTexture* _CreateTexture(LPCSTR Name);
 #if defined(USE_DX11)
-	ref_texture PrefetchTextureResident(LPCSTR name);
+	ref_texture TryAcquireTexture(LPCSTR name);
+    ref_texture PrefetchTextureResident(LPCSTR name);
 	void FinishTextureWarmup();
 #endif
 	CTexture* _FindTexture(LPCSTR Name);
