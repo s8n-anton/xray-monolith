@@ -1,4 +1,6 @@
 #include "stdafx.h"
+#include "../xrRender/texture_history.h"
+#include <dxgi1_4.h>
 #include "../../xrEngine/igame_persistent.h"
 #include "../xrRender/FBasicVisual.h"
 #include "../../xrEngine/customhud.h"
@@ -224,6 +226,31 @@ void CRender::render_menu()
 
 extern u32 g_r;
 
+// Estimate additional local usage for six frames after entering an optic.
+static void update_optic_budget(bool active,bool entering)
+{
+    using namespace texture_history;
+    aiming=active;
+    optic_samples_left=0;
+    if (entering) {
+        observed=true;
+        start_pass();
+        baseline_mb=-1;
+        sample_frames=6;
+    }
+    if (!sample_frames) return;
+    --sample_frames;
+    IDXGIAdapter3* adapter=nullptr;
+    if (!HW.m_pAdapter || FAILED(HW.m_pAdapter->QueryInterface(IID_PPV_ARGS(&adapter)))) return;
+    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+    if (SUCCEEDED(adapter->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&info))) {
+        const int mb=int(info.CurrentUsage>>20);
+        if (baseline_mb<0) baseline_mb=mb;
+        if (mb>baseline_mb) peak_mb=(std::max)(peak_mb,(std::min)(1024u,unsigned(mb-baseline_mb)));
+    }
+    adapter->Release();
+}
+
 void CRender::Render()
 {
     dlss::EndScene();
@@ -261,7 +288,15 @@ void CRender::Render()
 
 	//.	VERIFY					(g_pGameLevel && g_pGameLevel->pHUD);
 
-	dlss::BeginScene();
+    const bool opticFrame=Device.m_SecondViewport.IsSVPFrame();
+    const bool active=Device.m_SecondViewport.IsSVPActive();
+    update_optic_budget(active && (texture_history::aiming || opticFrame),
+        opticFrame && !texture_history::aiming);
+    struct OpticScope {
+        explicit OpticScope(bool value) { texture_history::in_optic=value; }
+        ~OpticScope() { texture_history::in_optic=false; }
+    } opticScope(opticFrame);
+    dlss::BeginScene();
 	// Configure
 	RImplementation.o.distortion = FALSE; // disable distorion
 	Fcolor sun_color = ((light*)Lights.sun_adapted._get())->color;

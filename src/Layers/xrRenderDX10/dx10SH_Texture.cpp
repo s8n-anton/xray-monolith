@@ -231,8 +231,25 @@ void CTexture::ProcessStaging()
 
 void CTexture::Apply(u32 dwStage)
 {
-	if (flags.bLoadedAsStaging)
-		ProcessStaging();
+#if defined(USE_DX11) && !defined(_EDITOR)
+    const bool sample=texture_history::in_optic && texture_history::optic_samples_left &&
+        (!dwLastUsedFrame || Device.dwFrame-dwLastUsedFrame>=120);
+    const auto started=sample && flags.bLoadedAsStaging ? texture_history::clock_us() : 0;
+    dwLastUsedFrame=Device.dwFrame;
+#endif
+    if (flags.bLoadedAsStaging) ProcessStaging();
+#if defined(USE_DX11) && !defined(_EDITOR)
+    if (sample) {
+        if (started) opticWaitUs+=unsigned(texture_history::clock_us()-started);
+        texture_history::observe_optic(*cName,flags.MemoryUsage/1024,opticWaitUs);
+    }
+    opticWaitUs=0;
+    if (warmGeneration.load(std::memory_order_relaxed)) {
+        const auto tag=warmGeneration.exchange(0);
+        if (tag && tag==texture_history::generation.load() && flags.bLoaded && pSurface && m_pSRView)
+            texture_history::feedback(*cName,true);
+    }
+#endif
 
 	//if( !RImplementation.o.dx10_msaa )
 	//   VERIFY( !((!pSurface)^(!m_pSRView)) );	//	Both present or both missing
@@ -624,6 +641,9 @@ void CTexture::Load()
 
 void CTexture::Unload()
 {
+#if defined(USE_DX11)
+    warmGeneration.store(0);
+#endif
 #ifdef DEBUG
 	string_path				msg_buff;
 	xr_sprintf				(msg_buff,sizeof(msg_buff),"* Unloading texture [%s] pSurface RefCount=",cName.c_str());

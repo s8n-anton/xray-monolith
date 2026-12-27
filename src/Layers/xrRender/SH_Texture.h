@@ -35,7 +35,10 @@ public:
 
 	void Preload();
 	#if defined(USE_DX11)
-	void Load(bool staging = true);
+	std::atomic<u32> warmGeneration{0};
+    unsigned opticWaitUs=0;
+    u32 dwLastUsedFrame=0;
+    void Load(bool staging = true);
 #else
 	void Load();
 #endif

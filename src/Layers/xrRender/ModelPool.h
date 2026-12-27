@@ -72,6 +72,18 @@ private:
 	void WarmMotionFiles(const xr_vector<xr_string>& names, size_t& bytes_left);
 	xr_deque<xr_string> m_learned_texture_requests;
 	struct LearnedTexture { ref_texture texture; u64 charge; };
+    xr_deque<xr_string> m_optic_requests;
+    xr_vector<LearnedTexture> m_optic_held;
+    u64 m_optic_bytes=0;
+    u64 m_optic_budget=0;
+    u32 m_optic_pressure=0;
+    bool m_optic_admit=false;
+    struct DeferredWarm { xr_string name; u64 charge; u32 due; bool optic; };
+    xr_deque<DeferredWarm> m_deferred_warm;
+    xr_map<xr_string,u32> m_retry_counts;
+    void DeferWarm(const xr_string& key,u64 charge,bool optic);
+    void ResumeWarm();
+    bool m_drop_optional=false;
 	xr_vector<LearnedTexture> m_learned_textures;
     xr_deque<LearnedTexture> m_hud_resident;
     xr_deque<xr_string> m_dds_pages;
