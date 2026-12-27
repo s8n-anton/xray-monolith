@@ -856,6 +856,20 @@ void CCustomDevice::OnMoveToRuck(const SInvItemPlace& prev)
 	StopCurrentAnimWithoutCallback();
 }
 
+void CCustomDevice::PrepareSlottedDetector()
+{
+    if (!g_player_hud || !HudSection().size() || !pSettings->section_exist(*HudSection()) ||
+        !pSettings->line_exist(*HudSection(),"item_visual") || IsAttachedToHUD()) return;
+    extern shared_str current_player_hud_sect;
+    const shared_str saved=current_player_hud_sect;
+    auto* visual=HudItemData();
+    current_player_hud_sect=saved;
+    if (!visual) return;
+    m_sounds.PrepareShots("sndShow");
+    m_sounds.PrepareShots("sndHide");
+    if (!m_ui) CreateUI();
+}
+
 void CCustomDevice::on_a_hud_attach()
 {
 	inherited::on_a_hud_attach();

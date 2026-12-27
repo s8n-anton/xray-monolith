@@ -1,4 +1,7 @@
 #include "pch_script.h"
+#include "Actor.h"
+#include "Weapon.h"
+#include "Inventory.h"
 #include "sound_collection_storage.h"
 #include "../xrEngine/optic_loading.h"
 #include "xrEngine/FDemoRecord.h"
@@ -1012,6 +1015,34 @@ void CLevel::OnFrame()
 	}
 	// Inherited update
 	inherited::OnFrame();
+    // Only during loading, after object updates. Never equip or activate the device.
+    if (!detector_warmed && !g_dedicated_server && Device.dwPrecacheFrame &&
+        Device.dwPrecacheFrame<=12 && load_screen_renderer.b_registered && g_player_hud && g_actor) {
+        auto* item=g_actor->inventory().ItemFromSlot(DETECTOR_SLOT);
+        if (auto* detector=smart_cast<CCustomDetector*>(item)) {
+            if (detector->H_Parent()==g_actor && !detector->getDestroy()) {
+                detector_warmed=true;
+                detector->PrepareSlottedDetector();
+            }
+        }
+    }
+    // One slot per loading frame. Keep the equipped state and animation untouched.
+    if (!g_dedicated_server && Device.dwPrecacheFrame && Device.dwPrecacheFrame<=10 &&
+        load_screen_renderer.b_registered && g_player_hud && g_actor && warmSlotIndex<3) {
+        static constexpr u32 slots[]={BINOCULAR_SLOT,INV_SLOT_2,INV_SLOT_3};
+        const unsigned index=warmSlotIndex++;
+        auto* item=g_actor->inventory().ItemFromSlot(slots[index]);
+        auto* weapon=smart_cast<CWeapon*>(item);
+        if (weapon && weapon->H_Parent()==g_actor && !weapon->getDestroy() &&
+            !weapon->IsAttachedToHUD() && weapon->HudSection().size() &&
+            pSettings->section_exist(*weapon->HudSection()) &&
+            pSettings->line_exist(*weapon->HudSection(),"item_visual")) {
+            extern shared_str current_player_hud_sect;
+            const shared_str saved=current_player_hud_sect;
+            weapon->HudItemData();
+            current_player_hud_sect=saved;
+        }
+    }
 	// Draw client/server stats
 	if (!g_dedicated_server && psDeviceFlags.test(rsStatistic))
 	{
@@ -1155,6 +1186,8 @@ void CLevel::script_gc()
 // demonized: bind LuaGC call to be available in device.cpp
 bool CLevel::Load(u32 dwNum)
 {
+    detector_warmed=false;
+    warmSlotIndex=0;
     sound_collection_storage().reserve_collections(1024);
     sound_collection_storage().prewarm_file_index();
     inherited::Load(dwNum);

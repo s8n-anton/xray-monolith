@@ -72,6 +72,8 @@ class CLevel :
 #include "Level_network_Demo.h"
 	void ClearAllObjects();
 private:
+    bool detector_warmed=false;
+    unsigned warmSlotIndex=0;
 #ifdef DEBUG
     bool m_bSynchronization = false;
     bool m_bEnvPaused = false;
