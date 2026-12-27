@@ -1,4 +1,6 @@
 #include "stdafx.h"
+#include "../xrRender/texture_history.h"
+#include <dxgi1_4.h>
 #include "../xrRender/svp_constants.h"
 #include <memory>
 #include "../../xrEngine/igame_persistent.h"
@@ -168,6 +170,31 @@ static void reset_svp_history(CRenderTarget* scope)
 		const auto& fog = g_pGamePersistent->Environment().CurrentEnv->fog_color;
 		clear(scope->rt_ssfx_water, fog.x, fog.y, fog.z, 1.f);
 	}
+}
+
+// Estimate additional local usage for six frames after entering an optic.
+static void update_optic_budget(bool active,bool entering)
+{
+    using namespace texture_history;
+    aiming=active;
+    optic_samples_left=0;
+    if (entering) {
+        observed=true;
+        start_pass();
+        baseline_mb=-1;
+        sample_frames=6;
+    }
+    if (!sample_frames) return;
+    --sample_frames;
+    IDXGIAdapter3* adapter=nullptr;
+    if (!HW.m_pAdapter || FAILED(HW.m_pAdapter->QueryInterface(IID_PPV_ARGS(&adapter)))) return;
+    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+    if (SUCCEEDED(adapter->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&info))) {
+        const int mb=int(info.CurrentUsage>>20);
+        if (baseline_mb<0) baseline_mb=mb;
+        if (mb>baseline_mb) peak_mb=(std::max)(peak_mb,(std::min)(1024u,unsigned(mb-baseline_mb)));
+    }
+    adapter->Release();
 }
 
 void CRender::Render()
@@ -373,6 +400,7 @@ void CRender::Render()
 		svp = false;
 	}
 	if (svp) RememberOpticalSVP();
+    update_optic_budget(svp,svp && !texture_history::aiming);
 	static SvpViewportHistory viewportHistory;
 	if (viewportHistory.Advance(svp, Device.dwFrame, requestedRoute, viewport.svp_optic_epoch, newTarget))
 		reset_svp_history(TargetSVP);
@@ -384,7 +412,9 @@ void CRender::Render()
 		const u32 verts0 = RCache.stat.verts;
 		TargetSVP->SetActive();
 		svp_stats::section_begin(svp_stats::SEC_SVP_GBUFFER);
-		renderGBuffer(true);
+        texture_history::in_optic=true;
+        renderGBuffer(true);
+        texture_history::in_optic=false;
 		svp_stats::section_end(svp_stats::SEC_SVP_GBUFFER);
 		if (ps_r__svp_diag)
 		{
@@ -865,6 +895,7 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 	// combine can composite the ready SVP image into the lens
 	if (svp)
 	{
+        texture_history::in_optic=true;
 		svp_stats::section_begin(svp_stats::SEC_SVP_COMBINE);
 		const auto optic = ReadSvpOptics();
 		const bool replayLasers = (CRenderTarget::CanUseNativeOpticalOverlay() ||
@@ -880,6 +911,7 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 		}
 
 		TargetSVP->phase_svp_capture(replayLasers);
+        texture_history::in_optic=false;
 		auto& view = Device.m_SecondViewport;
 		view.svp_image_ready = true;
 		if (view.svp_sight_frame == Device.dwFrame && !view.electronic_sensor_active)

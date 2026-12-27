@@ -5,6 +5,7 @@
 #include "texture_history.h"
 #if defined(USE_DX11) && !defined(_EDITOR)
 #include "warm_io.h"
+#include "svp_console.h"
 #endif
 #if defined(USE_DX11) && !defined(_EDITOR)
 #include "dxRenderDeviceRender.h"
@@ -56,6 +57,30 @@ bool is_model_manifest_entry(const xr_string& name)
 #if defined(USE_DX11)
 constexpr size_t warm_texture_mib = 1024 * 1024;
 constexpr u64 learned_reserve = 384ull * warm_texture_mib;
+// Only reduce speculative budgets. Never allocate a dummy reservation.
+constexpr u64 extra_reserve(bool pip,u64 ramMB,u64 budgetMB,u64 peakMB)
+{
+    const u64 base=budgetMB<=8192 ? 256 : 128;
+    const u64 optic=pip ? (std::max)(base,(std::min)(peakMB,u64(1024))) : 0;
+    const u64 pressure=ramMB<1024 ? 384 : ramMB<2048 ? 192 : ramMB<3072 ? 64 : 0;
+    return (optic+pressure)*warm_texture_mib;
+}
+// Only retain existing references through brief dips. Never spend the reserve.
+inline u64 optic_limit(bool enabled,u64 ram,u64 freeBytes,u64 held,u64 target,u32& pressure,bool& admit)
+{
+    admit=false;
+    if (!enabled || ram<3072 || freeBytes<=learned_reserve) {
+        pressure=0;
+        return 0;
+    }
+    if (target>=held) {
+        pressure=0;
+        admit=target>held;
+        return target;
+    }
+    if (pressure<2) { ++pressure; return held; }
+    return target;
+}
 constexpr u64 learned_limit(u64 freeBytes, u64 held)
 {
 	// DXGI already includes resident textures. Add back our estimated charge once.
@@ -201,7 +226,7 @@ void CModelPool::BeginLevelModelWarmup()
 #if defined(USE_DX11)
 	m_hud_texture_requests.emplace_back("ui\\ui_pda2");
 	m_hud_texture_requests.emplace_back("ui\\ui_pda_battery");
-	texture_history::begin(level_key,m_learned_texture_requests);
+	texture_history::begin(level_key,m_learned_texture_requests,&m_optic_requests);
     // Warm mapped DDS pages separately. Keep the texture residency budget intact.
     for (const auto& key : m_learned_texture_requests) {
         if (key.compare(0,4,"wpn\\")==0 && m_dds_pages.size()<64)
@@ -243,7 +268,15 @@ void CModelPool::EndLevelModelWarmup()
 			resources->FinishTextureWarmup();
 	}
 	m_warm_textures.clear();
-	m_learned_textures.clear();
+    m_optic_requests.clear();
+    m_deferred_warm.clear();
+    m_retry_counts.clear();
+    m_optic_held.clear();
+    m_optic_bytes=m_optic_budget=0;
+    m_optic_pressure=0;
+    m_optic_admit=false;
+    m_drop_optional=false;
+    m_learned_textures.clear();
     m_hud_resident.clear();
     m_dds_pages.clear();
     m_hud_budget=0;
@@ -481,11 +514,43 @@ bool CModelPool::TakeWarmMotion(LPCSTR path, xr_vector<u8>& bytes)
 	return true;
 }
 
+void CModelPool::DeferWarm(const xr_string& key,u64 charge,bool optic)
+{
+    if (charge>(optic ? 96u : 256u)*warm_texture_mib || m_deferred_warm.size()>=320) return;
+    if (m_retry_counts.size()>=384 && !m_retry_counts.count(key)) return;
+    auto& attempts=m_retry_counts[key];
+    if (attempts>=3) return;
+    const u32 delay=2000u<<attempts;
+    ++attempts;
+    m_deferred_warm.push_back({key,charge,Device.dwTimeGlobal+delay,optic});
+}
+
+void CModelPool::ResumeWarm()
+{
+    if (m_drop_optional || m_warm_vram_headroom<=learned_reserve) return;
+    // Rotate a bounded slice per budget sample. No file lookups until a request fits.
+    const size_t count=(std::min)(size_t(12),size_t(m_deferred_warm.size()));
+    for (size_t i=0;i<count;++i) {
+        auto job=std::move(m_deferred_warm.front());
+        m_deferred_warm.pop_front();
+        const u64 held=job.optic ? m_optic_bytes : m_learned_texture_bytes;
+        const u64 budget=job.optic ? m_optic_budget : m_learned_budget;
+        auto& queue=job.optic ? m_optic_requests : m_learned_texture_requests;
+        if ((!job.optic || m_optic_admit) && s32(Device.dwTimeGlobal-job.due)>=0 && held+job.charge<=budget &&
+            learned_reserve+job.charge<=m_warm_vram_headroom && queue.size()<8) {
+            queue.push_back(std::move(job.name));
+            break;
+        }
+        m_deferred_warm.push_back(std::move(job));
+    }
+}
+
 void CModelPool::PumpTextureQueue(xr_deque<xr_string>& requests, u64& used, u64 budget)
 {
 	// Submit a small batch to the existing texture worker pool.
 	auto* resources = dxRenderDeviceRender::Instance().Resources;
-	const bool learned = &requests == &m_learned_texture_requests;
+	const bool optic=&requests==&m_optic_requests;
+    const bool learned = optic || &requests == &m_learned_texture_requests;
     const bool hud = &requests == &m_hud_texture_requests;
 	const u64 minimum_reserve = (learned || &requests==&m_hud_texture_requests) ? learned_reserve : 128 * warm_texture_mib;
 	for (unsigned i = 0; i < (learned ? 1u : 2u); ++i)
@@ -528,15 +593,33 @@ void CModelPool::PumpTextureQueue(xr_deque<xr_string>& requests, u64& used, u64 
         }
 		if (charge > budget - used || charge > m_warm_vram_headroom - minimum_reserve)
 		{
+			if (learned) {
+                DeferWarm(name,charge,optic);
+            }
 			continue;
 		}
 
-		if (auto texture = resources->PrefetchTextureResident(name.c_str()))
+		// An already live optic texture needs only a bounded retention reference.
+        ref_texture texture;
+        if (optic) {
+            texture=resources->TryAcquireTexture(name.c_str());
+            if (texture) {
+                const auto held=[&](const LearnedTexture& t){ return t.texture._get()==texture._get(); };
+                if (std::any_of(m_optic_held.begin(),m_optic_held.end(),held) ||
+                    std::any_of(m_learned_textures.begin(),m_learned_textures.end(),held)) continue;
+            }
+        }
+        if (!texture) texture=resources->PrefetchTextureResident(name.c_str());
+        if (texture)
 		{
 			used += charge;
 			m_warm_vram_headroom -= charge;
 			if (learned) {
-				m_learned_textures.push_back(LearnedTexture{texture, charge});
+				(optic ? m_optic_held : m_learned_textures).push_back(LearnedTexture{texture, charge});
+                if (!optic) {
+                    texture_history::feedback(name.c_str(),false);
+                    texture->warmGeneration.store(texture_history::generation.load());
+                }
 				continue;
 			}
 
@@ -610,31 +693,68 @@ void CModelPool::PumpWarmTextures()
 	if (!m_warm_vram_next_poll || s32(Device.dwTimeGlobal - m_warm_vram_next_poll) >= 0)
 	{
 		m_warm_vram_next_poll = Device.dwTimeGlobal + 500;
-		m_warm_vram_headroom = 0;
-		IDXGIAdapter3* adapter = nullptr;
+        m_warm_vram_headroom = 0;
+        u64 budgetMB=0;
+        IDXGIAdapter3* adapter = nullptr;
 		if (SUCCEEDED(HW.m_pAdapter->QueryInterface(__uuidof(IDXGIAdapter3), reinterpret_cast<void**>(&adapter))))
 		{
 			DXGI_QUERY_VIDEO_MEMORY_INFO info{};
 			if (SUCCEEDED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)) &&
 				info.Budget > info.CurrentUsage)
-				m_warm_vram_headroom = info.Budget - info.CurrentUsage;
+            {
+                m_warm_vram_headroom = info.Budget - info.CurrentUsage;
+                budgetMB=info.Budget/warm_texture_mib;
+            }
 			adapter->Release();
 		}
 
-		const u64 limit = learned_limit(m_warm_vram_headroom, m_learned_texture_bytes);
-		m_learned_budget = limit;
+        MEMORYSTATUSEX memory{};
+        memory.dwLength=sizeof(memory);
+        const u64 ramMB=GlobalMemoryStatusEx(&memory) ? memory.ullAvailPhys/warm_texture_mib : 0;
+        const u64 rawFree=m_warm_vram_headroom;
+        const u64 extra=extra_reserve(Device.true_pip_supported && scope_svp_enabled,ramMB,budgetMB,texture_history::peak_mb);
+        // Keep the existing per-queue floor. Drop learned and HUD references
+        // incrementally before touching the world cache under severe pressure.
+        m_warm_vram_headroom=m_warm_vram_headroom>extra ? m_warm_vram_headroom-extra : 0;
+        if (ramMB<1536) m_warm_vram_headroom=0;
+		const u64 limit = learned_limit(m_warm_vram_headroom, m_learned_texture_bytes+m_optic_bytes);
+        // Admit at most one new candidate from recent optic passes per sample.
+        if (Device.true_pip_supported && scope_svp_enabled && ramMB>=3072 &&
+            !texture_history::live.empty() && m_optic_requests.size()<64) {
+            auto key=std::move(texture_history::live.front());
+            texture_history::live.pop_front();
+            if (!m_retry_counts.count(key) &&
+                std::find(m_optic_requests.begin(),m_optic_requests.end(),key)==m_optic_requests.end()) {
+                m_optic_requests.push_front(std::move(key));
+            }
+        }
+        const bool opticPending=std::any_of(m_deferred_warm.begin(),m_deferred_warm.end(),
+            [](const DeferredWarm& job){return job.optic;});
+        const bool opticEnabled=Device.true_pip_supported && scope_svp_enabled &&
+            (opticPending || !m_optic_requests.empty() || !m_optic_held.empty());
+        const u64 target=(std::min)(limit/3,u64(96)*warm_texture_mib);
+        m_optic_budget=optic_limit(opticEnabled,ramMB,rawFree,m_optic_bytes,target,
+            m_optic_pressure,m_optic_admit);
+		const u64 hits=(std::min)(texture_history::useful.load(),8u);
+        m_learned_budget=(std::min)(limit>m_optic_budget ? limit-m_optic_budget : u64(0),(128+16*hits)*warm_texture_mib);
+        ResumeWarm();
         m_hud_budget=hud_limit(m_warm_vram_headroom,m_hud_texture_bytes);
-		if (m_warm_vram_headroom <= minimum_reserve)
-		{
-			// Active shaders and in-flight loads have their own references.
-			m_warm_textures.clear();
-            m_hud_resident.clear();
-			m_world_texture_bytes = 0;
-			m_hud_texture_bytes = 0;
+        if (m_warm_vram_headroom <= minimum_reserve)
+        {
+            // Active shaders and in-flight loads have their own references.
+            // Keep the conservative charge until all optional world refs drain.
+            m_drop_optional=true;
 		}
 	}
 
-    if (!m_loot_checked && m_warm_vram_headroom>learned_reserve+16*warm_texture_mib) {
+    if (m_drop_optional) {
+        for (int n=0;n<4 && !m_warm_textures.empty();++n) m_warm_textures.pop_back();
+        if (m_warm_textures.empty() && m_hud_resident.empty()) {
+            m_world_texture_bytes=m_hud_texture_bytes=0;
+            m_drop_optional=false;
+        }
+    }
+    if (!m_drop_optional && !m_loot_checked && m_warm_vram_headroom>learned_reserve+16*warm_texture_mib) {
         m_loot_checked=true;
         const char* key="ui\\loot_searching\\half_circle_colored\\icon_looting_01b";
         const u64 charge=loot_sequence_charge(key);
@@ -646,21 +766,32 @@ void CModelPool::PumpWarmTextures()
             }
         }
     }
-    for (unsigned i=0;i<2 && m_hud_texture_bytes>m_hud_budget && !m_hud_resident.empty();++i) {
+    for (unsigned i=0;i<2 && (m_drop_optional || m_hud_texture_bytes>m_hud_budget) && !m_hud_resident.empty();++i) {
         m_hud_texture_bytes-=m_hud_resident.front().charge;
         m_hud_resident.pop_front();
     }
-    if (m_warm_vram_headroom>learned_reserve && m_hud_budget)
+    if (!m_drop_optional && m_warm_vram_headroom>learned_reserve && m_hud_budget)
         PumpTextureQueue(m_hud_texture_requests,m_hud_texture_bytes,m_hud_budget);
 	// Lowest ranked candidates are at the back. Never assume a released reference
 	// immediately frees GPU memory. Only the next DXGI sample restores headroom.
 	for (unsigned i = 0; i < 2 && m_learned_texture_bytes > m_learned_budget && !m_learned_textures.empty(); ++i)
 	{
-		m_learned_texture_bytes -= m_learned_textures.back().charge;
+        const auto& item=m_learned_textures.back();
+        DeferWarm(*item.texture->cName,item.charge,false);
+        m_learned_texture_bytes -= item.charge;
 		m_learned_textures.pop_back();
 	}
-	PumpTextureQueue(m_learned_texture_requests, m_learned_texture_bytes, m_learned_budget);
-	PumpTextureQueue(m_world_texture_requests, m_world_texture_bytes, 96 * warm_texture_mib);
+    for (unsigned i=0;i<2 && m_optic_bytes>m_optic_budget && !m_optic_held.empty();++i) {
+        const auto& item=m_optic_held.back();
+        DeferWarm(*item.texture->cName,item.charge,true);
+        m_optic_bytes-=item.charge;
+        m_optic_held.pop_back();
+    }
+    if (!m_drop_optional && m_optic_admit && m_optic_budget && !m_optic_requests.empty() && !(Device.dwFrame%4))
+        PumpTextureQueue(m_optic_requests,m_optic_bytes,m_optic_budget);
+    else if (!m_drop_optional)
+        PumpTextureQueue(m_learned_texture_requests, m_learned_texture_bytes, m_learned_budget);
+	if (!m_drop_optional) PumpTextureQueue(m_world_texture_requests, m_world_texture_bytes, 96 * warm_texture_mib);
 }
 #endif
 

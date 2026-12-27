@@ -43,7 +43,9 @@ public:
 	void Preload();
 	#if defined(USE_DX11)
 	std::atomic<bool> deferredOptic{false};
-	void Load(bool staging = true);
+	std::atomic<u32> warmGeneration{0};
+    unsigned opticWaitUs=0;
+    void Load(bool staging = true);
 #else
 	void Load();
 #endif
