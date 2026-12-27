@@ -1255,7 +1255,15 @@ void CRenderTarget::accum_direct_volumetric(u32 sub_phase, const u32 Offset, con
 			if (load_id == 0)
 			{
 				//	Assign correct texture
-				loader.second.create(pszSMapName);
+				// This target owns the live cascade, including across resets.
+                // Bypass the global resource lock only for an exact match.
+                if (b_HW_smap && RImplementation.o.ssfx_core && sub_phase<3 &&
+                    rt_sun_smap_depth[sub_phase] && rt_sun_smap_depth[sub_phase]->pTexture &&
+                    !xr_strcmp(*rt_sun_smap_depth[sub_phase]->pTexture->cName,pszSMapName))
+                {
+                    loader.second=rt_sun_smap_depth[sub_phase]->pTexture;
+                }
+                else loader.second.create(pszSMapName);
 			}
 		}
 	}
