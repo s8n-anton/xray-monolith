@@ -14,6 +14,7 @@ protected:
 	bool m_bOldZoom;
 
 public:
+	void PrepareSlottedDetector();
 	CCustomDevice();
 	virtual ~CCustomDevice();
 
