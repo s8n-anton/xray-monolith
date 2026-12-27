@@ -147,6 +147,8 @@ struct memory_reader : IReader {
         : IReader(data_ref->bytes,int(data_ref->size)),owner(data_ref) {}
 };
 
+#include "music_stream.inl"
+
 void start() {
     headers::start();
     if(!bank.start()) {
